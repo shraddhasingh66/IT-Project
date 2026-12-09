@@ -27,9 +27,9 @@ def load_dotenv_simple():
             except Exception:
                 pass
 
-load_dotenv_simple()
-
 is_prod_env = os.environ.get('FLASK_ENV') == 'production' or os.environ.get('APP_ENV') == 'production'
+if not is_prod_env:
+    load_dotenv_simple()
 if is_prod_env and not os.environ.get('SECRET_KEY'):
     logger.critical("FATAL: SECRET_KEY environment variable is required in production mode.")
     raise ValueError("SECRET_KEY environment variable is required in production mode. Set a strong secret key in your environment.")
@@ -71,6 +71,7 @@ class Config:
     # Shared Redis Store for Distributed Rate Limiting (Phase 5.3)
     REDIS_URL = os.environ.get('REDIS_URL', '').strip()
     ALLOW_IN_MEMORY_RATE_LIMIT = os.environ.get('ALLOW_IN_MEMORY_RATE_LIMIT', '0') == '1'
+    TRUSTED_PROXY_COUNT = int(os.environ.get('TRUSTED_PROXY_COUNT', '0') or '0')
     
     # Upload Directories
     UPLOAD_DIR = os.path.join(PROJECT_ROOT, 'Frontend', 'public', 'uploads', 'products')

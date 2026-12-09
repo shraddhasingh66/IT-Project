@@ -11,6 +11,7 @@ from ..database.connection import get_db
 from ..cart.services import calculate_cart_totals
 from ..common.validators import validate_delivery_info, validate_cart_quantity
 from ..extensions import rate_limit
+from ..products.services import check_product_purchasable, deduct_variant_stock_atomic
 
 logger = logging.getLogger('easycart.checkout')
 
@@ -70,21 +71,31 @@ def api_checkout():
     cursor = conn.cursor()
 
     try:
-        # Atomic inventory deduction (prevents overselling race conditions)
+        # Atomic inventory deduction via single authoritative variant stock source
         for item in calc['items']:
             pid = item['id']
+            vid = item.get('variant_id')
             qty = item['quantity']
 
-            # Conditional atomic update: only deduct if quantity >= required
-            cursor.execute('''
-                UPDATE products
-                SET quantity = quantity - %s
-                WHERE id = %s AND quantity >= %s
-            ''', (qty, pid, qty))
-
-            if cursor.rowcount == 0:
+            # Re-verify product/seller/variant eligibility inside transaction
+            ok, elig_err, _ = check_product_purchasable(cursor, pid, variant_id=vid, req_qty=qty)
+            if not ok:
                 conn.rollback()
-                logger.warning(f"Atomic stock deduction failed for product {pid}: insufficient stock.")
+                return jsonify({'error': elig_err}), 400
+
+            if vid is not None:
+                deducted = deduct_variant_stock_atomic(cursor, pid, vid, qty)
+            else:
+                cursor.execute('''
+                    UPDATE products
+                    SET quantity = quantity - %s
+                    WHERE id = %s AND quantity >= %s
+                ''', (qty, pid, qty))
+                deducted = cursor.rowcount > 0
+
+            if not deducted:
+                conn.rollback()
+                logger.warning(f"Atomic stock deduction failed for product {pid} (variant {vid}): insufficient stock.")
                 return jsonify({
                     'error': f"Insufficient stock for '{item['name']}'. Another shopper may have just purchased the last available units."
                 }), 400
@@ -119,8 +130,16 @@ def api_checkout():
                     conn.rollback()
                     return jsonify({'error': f"You have already redeemed coupon '{c_code}' the maximum allowable times."}), 400
 
-                # Increment global used_count atomically
-                cursor.execute("UPDATE coupons SET used_count = used_count + 1 WHERE id = %s", (c_id,))
+                # Increment global used_count atomically (prevents concurrent limit bypass)
+                cursor.execute("""
+                    UPDATE coupons
+                    SET used_count = COALESCE(used_count, 0) + 1
+                    WHERE id = %s AND is_active = 1
+                      AND (max_uses IS NULL OR COALESCE(used_count, 0) < max_uses)
+                """, (c_id,))
+                if cursor.rowcount == 0:
+                    conn.rollback()
+                    return jsonify({'error': f"Coupon '{c_code}' has reached its maximum global usage limit."}), 400
                 
                 # Record specific redemption
                 cursor.execute("""
@@ -156,13 +175,17 @@ def api_checkout():
             payment_status
         ))
 
-        # Insert Line Items
+        # Insert Line Items (snapshot price, variant_id, sku, options)
         for item in calc['items']:
             cursor.execute('''
-                INSERT INTO order_items (order_id, product_id, product_name, unit_price, quantity, total_price)
-                VALUES (%s, %s, %s, %s, %s, %s)
+                INSERT INTO order_items (
+                    order_id, product_id, product_name, unit_price, quantity, total_price,
+                    variant_id, variant_sku, variant_options
+                )
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
             ''', (
-                order_id, item['id'], item['name'], item['price'], item['quantity'], item['total']
+                order_id, item['id'], item['name'], item['price'], item['quantity'], item['total'],
+                item.get('variant_id'), item.get('variant_sku'), item.get('variant_options')
             ))
 
         # Record Initial Status History (Phase 4.6)

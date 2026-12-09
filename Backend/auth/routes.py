@@ -34,7 +34,7 @@ def api_login():
     email = data.get('email', '').strip().lower()
     password = data.get('password', '').strip()
 
-    ip_addr = request.headers.get('X-Forwarded-For', request.remote_addr or '127.0.0.1').split(',')[0].strip()
+    ip_addr = request.remote_addr or '127.0.0.1'
     user_agent = request.headers.get('User-Agent', '')[:255]
 
     if not email:
@@ -58,7 +58,7 @@ def api_login():
         except Exception:
             pass
         conn.close()
-        return jsonify({'error': 'No account found with this email. Please register first.'}), 404
+        return jsonify({'error': 'Invalid email or password. Please check your credentials and try again.'}), 401
 
     if user.get('auth_provider') == 'google' and str(user.get('password_hash', '')).startswith('google_oauth:'):
         conn.close()
@@ -74,7 +74,7 @@ def api_login():
         except Exception:
             pass
         conn.close()
-        return jsonify({'error': 'Invalid password. Please try again.'}), 401
+        return jsonify({'error': 'Invalid email or password. Please check your credentials and try again.'}), 401
 
     if user.get('status') in ('deactivated', 'deleted'):
         try:
@@ -210,7 +210,7 @@ def api_google_auth():
             'error': 'Google authentication is not configured on this server. Please sign in with email and password, or set GOOGLE_CLIENT_ID in the environment.'
         }), 503
 
-    ip_addr = request.headers.get('X-Forwarded-For', request.remote_addr or '127.0.0.1').split(',')[0].strip()
+    ip_addr = request.remote_addr or '127.0.0.1'
     user_agent = request.headers.get('User-Agent', '')[:255]
 
     data = request.get_json(silent=True) or {}
@@ -257,17 +257,15 @@ def api_google_auth():
                     conn.close()
                     return jsonify({'error': 'Email is already linked to a different Google account.'}), 409
 
-            scrambled_password = f"google_oauth:{secrets.token_hex(16)}"
+            # Preserve existing password_hash when linking Google authentication
             cursor.execute('''
                 UPDATE users
                 SET google_id = %s,
-                    password_hash = %s,
                     avatar_url = COALESCE(%s, avatar_url),
-                    auth_provider = 'google',
                     last_login = CURRENT_TIMESTAMP,
                     role = %s
                 WHERE id = %s
-            ''', (google_sub, scrambled_password, picture, target_role, user['id']))
+            ''', (google_sub, picture, target_role, user['id']))
             conn.commit()
             cursor.execute('SELECT * FROM users WHERE id = %s', (user['id'],))
             user = cursor.fetchone()
@@ -326,6 +324,7 @@ def api_google_auth():
 
     session.clear()
     session.permanent = True
+    session['csrf_token'] = secrets.token_hex(32)
     session['user_id'] = user['id']
     session['user_name'] = user['name']
     session['user_email'] = user['email']
@@ -360,7 +359,7 @@ def api_logout():
         try:
             conn = get_db()
             cursor = conn.cursor()
-            ip_addr = request.headers.get('X-Forwarded-For', request.remote_addr or '127.0.0.1').split(',')[0].strip()
+            ip_addr = request.remote_addr or '127.0.0.1'
             event_type = 'admin_logout' if user_role == 'admin' else 'customer_logout'
             cursor.execute('''
                 INSERT INTO user_login_activity (user_id, email, event_type, success, ip_address, user_agent)

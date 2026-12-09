@@ -18,6 +18,7 @@ import {
   Sun,
   Moon,
   ShieldCheck,
+  Store,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useTheme } from '../../context/ThemeContext';
@@ -28,6 +29,7 @@ export type AdminTab =
   | 'inventory'
   | 'categories'
   | 'suppliers'
+  | 'sellers'
   | 'offers'
   | 'orders'
   | 'sales'
@@ -59,6 +61,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
     { id: 'inventory', label: 'Inventory Allocation', icon: <Layers className="w-4 h-4" /> },
     { id: 'categories', label: 'Department Structure', icon: <FolderTree className="w-4 h-4" /> },
     { id: 'suppliers', label: 'Supplier Network', icon: <Truck className="w-4 h-4" /> },
+    { id: 'sellers', label: 'Seller Applications', icon: <Store className="w-4 h-4" /> },
     { id: 'offers', label: 'Privileges & Offers', icon: <Tag className="w-4 h-4" /> },
     { id: 'orders', label: 'Order Fulfilment', icon: <ShoppingBag className="w-4 h-4" /> },
     { id: 'sales', label: 'Revenue Analytics', icon: <TrendingUp className="w-4 h-4" />, badge: 'Live' },

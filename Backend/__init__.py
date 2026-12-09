@@ -8,8 +8,9 @@ import sys
 import secrets
 import logging
 from flask import Flask, session, request, jsonify, send_from_directory, render_template
+from werkzeug.middleware.proxy_fix import ProxyFix
 from .config import get_config, PROJECT_ROOT, BACKEND_DIR
-from .database import init_db, get_db
+from .database import get_db
 from .auth import auth_bp
 from .products import products_bp
 from .cart import cart_bp
@@ -17,6 +18,7 @@ from .checkout import checkout_bp
 from .orders import orders_bp
 from .admin import admin_bp
 from .suppliers import suppliers_bp
+from .sellers import sellers_bp
 
 # Structured Application Logging
 logging.basicConfig(
@@ -67,11 +69,16 @@ def create_app(config_class=None):
 
     app.config['SECRET_KEY'] = secret_key
 
-    # Initialize Database Schema & Migrations
-    try:
-        init_db()
-    except Exception as e:
-        logger.error(f"Error during database initialization: {e}", exc_info=True)
+    # Configure ProxyFix strictly from TRUSTED_PROXY_COUNT (never trust arbitrary X-Forwarded-For)
+    trusted_proxies = int(app.config.get('TRUSTED_PROXY_COUNT', 0) or 0)
+    if trusted_proxies > 0:
+        app.wsgi_app = ProxyFix(
+            app.wsgi_app,
+            x_for=trusted_proxies,
+            x_proto=trusted_proxies,
+            x_host=trusted_proxies,
+            x_port=trusted_proxies,
+        )
 
     # Register Blueprints
     app.register_blueprint(auth_bp)
@@ -81,6 +88,7 @@ def create_app(config_class=None):
     app.register_blueprint(orders_bp)
     app.register_blueprint(admin_bp)
     app.register_blueprint(suppliers_bp)
+    app.register_blueprint(sellers_bp)
 
     # CSRF Protection on State-Changing Endpoints
     @app.before_request
@@ -99,10 +107,9 @@ def create_app(config_class=None):
                 return None
 
             if session.get('user_id'):
-                token = request.headers.get('X-CSRF-Token')
-                req_with = request.headers.get('X-Requested-With')
-                session_token = session.get('csrf_token')
-                if not ((token and token == session_token) or req_with == 'XMLHttpRequest'):
+                token = request.headers.get('X-CSRF-Token') or ''
+                session_token = session.get('csrf_token') or ''
+                if not (token and session_token and secrets.compare_digest(token, session_token)):
                     return jsonify({'error': 'CSRF verification failed: missing or invalid CSRF token.'}), 403
 
     # Security Headers and CSRF Cookie Injection

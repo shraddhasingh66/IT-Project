@@ -29,6 +29,7 @@ import {
 } from 'lucide-react';
 import { AdminDashboard } from './components/admin/AdminDashboard';
 import { AdminTab } from './components/admin/AdminLayout';
+import { SellerOnboardingModal } from './components/seller/SellerOnboardingModal';
 
 export const App: React.FC = () => {
   const [products, setProducts] = useState<Product[]>([]);
@@ -71,6 +72,7 @@ export const App: React.FC = () => {
   const [invoiceOpen, setInvoiceOpen] = useState<boolean>(false);
   const [currentOrder, setCurrentOrder] = useState<any | null>(null);
   const [ordersModalOpen, setOrdersModalOpen] = useState<boolean>(false);
+  const [sellerModalOpen, setSellerModalOpen] = useState<boolean>(false);
 
   const { applyCoupon, openCart } = useCart();
   const { isAuthenticated, user, openAuthModal, setAccountModalOpen } = useAuth();
@@ -281,7 +283,15 @@ export const App: React.FC = () => {
           onExitToStore={exitAdminToStore}
         />
         <AuthModal />
-        <AccountModal onNavigateOrders={() => setOrdersModalOpen(true)} />
+        <AccountModal
+        onNavigateOrders={() => setOrdersModalOpen(true)}
+        onOpenSellerOnboarding={() => setSellerModalOpen(true)}
+      />
+
+      <SellerOnboardingModal
+        isOpen={sellerModalOpen}
+        onClose={() => setSellerModalOpen(false)}
+      />
       </>
     );
   }
@@ -557,7 +567,15 @@ export const App: React.FC = () => {
 
       <AuthModal />
 
-      <AccountModal onNavigateOrders={() => setOrdersModalOpen(true)} />
+      <AccountModal
+        onNavigateOrders={() => setOrdersModalOpen(true)}
+        onOpenSellerOnboarding={() => setSellerModalOpen(true)}
+      />
+
+      <SellerOnboardingModal
+        isOpen={sellerModalOpen}
+        onClose={() => setSellerModalOpen(false)}
+      />
 
       <OrdersModal
         isOpen={ordersModalOpen}

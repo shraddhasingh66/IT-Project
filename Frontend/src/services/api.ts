@@ -18,6 +18,9 @@ import {
   CategoryItem,
   Supplier,
   SupplierStats,
+  SellerMeResponse,
+  SellerProfile,
+  SellerStatusHistory,
 } from '../types';
 
 const API_BASE = '/api';
@@ -249,14 +252,47 @@ export const api = {
     return handleResponse<{ success: boolean }>(res);
   },
 
-  async toggleProductStatus(id: number, isActive?: boolean): Promise<Product> {
+  async toggleProductStatus(id: number, isActive?: boolean, status?: string): Promise<Product> {
+    const payload: Record<string, any> = {};
+    if (status !== undefined) payload.status = status;
+    else if (isActive !== undefined) payload.is_active = isActive ? 1 : 0;
+
     const res = await apiFetch(`${API_BASE}/products/${id}/status`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'include',
-      body: JSON.stringify(isActive !== undefined ? { is_active: isActive ? 1 : 0 } : {}),
+      body: JSON.stringify(payload),
     });
     return handleResponse<Product>(res);
+  },
+
+  async addProductVariant(
+    productId: number,
+    variant: { price: number; stock: number; sku?: string; options?: Record<string, string>; is_active?: boolean; is_default?: boolean }
+  ): Promise<{ success: boolean; variant: any }> {
+    const res = await apiFetch(`${API_BASE}/products/${productId}/variants`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify(variant),
+    });
+    return handleResponse(res);
+  },
+
+  async getCloudinaryStatus(): Promise<{ configured: boolean }> {
+    const res = await apiFetch(`${API_BASE}/media/cloudinary/status`, { credentials: 'include' });
+    return handleResponse<{ configured: boolean }>(res);
+  },
+
+  async uploadCloudinaryImage(file: File): Promise<{ success: boolean; public_id: string; url: string; format: string; bytes: number }> {
+    const formData = new FormData();
+    formData.append('file', file);
+    const res = await apiFetch(`${API_BASE}/media/cloudinary/upload`, {
+      method: 'POST',
+      credentials: 'include',
+      body: formData,
+    });
+    return handleResponse(res);
   },
 
   // =========================================================================
@@ -515,6 +551,94 @@ export const api = {
       credentials: 'include',
     });
     return handleResponse<{ success: boolean; message: string }>(res);
+  },
+
+  // Marketplace Seller Onboarding & Admin Review
+  async getSellerMe(): Promise<SellerMeResponse> {
+    const res = await apiFetch(`${API_BASE}/seller/me`);
+    return handleResponse<SellerMeResponse>(res);
+  },
+
+  async startSellerOtp(phone: string): Promise<{ success: boolean; phone: string; cooldown_seconds: number; is_mock: boolean; message: string }> {
+    const res = await apiFetch(`${API_BASE}/seller/otp/start`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone }),
+    });
+    return handleResponse(res);
+  },
+
+  async verifySellerOtp(phone: string, code: string): Promise<{ success: boolean; phone: string; phone_verified: boolean; message: string }> {
+    const res = await apiFetch(`${API_BASE}/seller/otp/verify`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone, code }),
+    });
+    return handleResponse(res);
+  },
+
+  async applyAsSeller(data: { store_name: string; store_description: string; contact_phone: string }): Promise<{ success: boolean; profile: SellerProfile; message: string }> {
+    const res = await apiFetch(`${API_BASE}/seller/apply`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    });
+    return handleResponse(res);
+  },
+
+  async reapplyAsSeller(data: { store_name: string; store_description: string; contact_phone: string }): Promise<{ success: boolean; profile: SellerProfile; message: string }> {
+    const res = await apiFetch(`${API_BASE}/seller/reapply`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    });
+    return handleResponse(res);
+  },
+
+  async adminGetSellers(status: string = 'all'): Promise<{ sellers: SellerProfile[] }> {
+    const res = await apiFetch(`${API_BASE}/admin/sellers?status=${encodeURIComponent(status)}`);
+    return handleResponse<{ sellers: SellerProfile[] }>(res);
+  },
+
+  async adminGetSellerDetail(id: number): Promise<{ seller: SellerProfile; history: SellerStatusHistory[] }> {
+    const res = await apiFetch(`${API_BASE}/admin/sellers/${id}`);
+    return handleResponse<{ seller: SellerProfile; history: SellerStatusHistory[] }>(res);
+  },
+
+  async adminApproveSeller(id: number, reason?: string): Promise<{ success: boolean; seller: SellerProfile }> {
+    const res = await apiFetch(`${API_BASE}/admin/sellers/${id}/approve`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reason }),
+    });
+    return handleResponse(res);
+  },
+
+  async adminRejectSeller(id: number, reason: string): Promise<{ success: boolean; seller: SellerProfile }> {
+    const res = await apiFetch(`${API_BASE}/admin/sellers/${id}/reject`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reason }),
+    });
+    return handleResponse(res);
+  },
+
+  async adminSuspendSeller(id: number, reason: string): Promise<{ success: boolean; seller: SellerProfile }> {
+    const res = await apiFetch(`${API_BASE}/admin/sellers/${id}/suspend`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reason }),
+    });
+    return handleResponse(res);
+  },
+
+  async adminReinstateSeller(id: number, reason?: string): Promise<{ success: boolean; seller: SellerProfile }> {
+    const res = await apiFetch(`${API_BASE}/admin/sellers/${id}/reinstate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reason }),
+    });
+    return handleResponse(res);
   },
 };
 

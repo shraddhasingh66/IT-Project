@@ -12,9 +12,37 @@ os.environ.setdefault('GOOGLE_CLIENT_ID', '334860227356-tmgcjjar1p1bf8g14nllr2qo
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), 'Backend'))
 from app import app, get_db
 
+class CSRFTestClient:
+    """Mirrors Frontend/src/services/api.ts by forwarding csrf_token cookie as X-CSRF-Token."""
+    def __init__(self, client):
+        self._client = client
+
+    def _inject_csrf(self, kwargs):
+        headers = dict(kwargs.get('headers') or {})
+        if 'X-CSRF-Token' not in headers:
+            cookie = self._client.get_cookie('csrf_token')
+            if cookie is not None and cookie.value:
+                headers['X-CSRF-Token'] = cookie.value
+        kwargs['headers'] = headers
+        return kwargs
+
+    def get(self, *args, **kwargs):
+        return self._client.get(*args, **kwargs)
+
+    def post(self, *args, **kwargs):
+        return self._client.post(*args, **self._inject_csrf(kwargs))
+
+    def put(self, *args, **kwargs):
+        return self._client.put(*args, **kwargs) if False else self._client.put(*args, **self._inject_csrf(kwargs))
+
+    def delete(self, *args, **kwargs):
+        return self._client.delete(*args, **self._inject_csrf(kwargs))
+
+    def __getattr__(self, name):
+        return getattr(self._client, name)
+
 def run_tests():
-    client = app.test_client()
-    client.environ_base['HTTP_X_REQUESTED_WITH'] = 'XMLHttpRequest'
+    client = CSRFTestClient(app.test_client())
     passed = 0
     total = 0
 
@@ -533,18 +561,19 @@ def run_tests():
     assert_test("Victim Google OAuth linking returns 200", res_victim_link.status_code == 200)
     client.post('/api/auth/logout')
 
-    # Attacker tries to log in using the pre-registered password
-    res_takeover_attempt = client.post('/api/auth/login', json={
+    # Existing password_hash must NOT be overwritten when linking Google authentication (Phase 1B requirement)
+    res_pw_preserved = client.post('/api/auth/login', json={
         "email": victim_email,
         "password": victim_pw
     })
-    assert_test("Pre-registered password cannot be used after Google link (Takeover Blocked)", res_takeover_attempt.status_code in (400, 401))
+    assert_test("Existing password_hash preserved after Google link (login succeeds)", res_pw_preserved.status_code == 200)
+    client.post('/api/auth/logout')
 
     # 21.4 CSRF Protection on Authenticated State-Changing Requests
     # Login as customer
     client.post('/api/auth/login', json={"email": test_email, "password": "SecurePassword123"})
-    # Attempt state-changing request WITHOUT custom header (simulating cross-site form POST)
-    res_csrf_blocked = client.post('/api/cart/checkout', json={"items": [{"id": 1, "quantity": 1}]}, headers={'X-Requested-With': ''})
+    # Attempt state-changing request WITHOUT X-CSRF-Token (even with X-Requested-With, simulating tokenless bypass attempt)
+    res_csrf_blocked = client.post('/api/cart/checkout', json={"items": [{"id": 1, "quantity": 1}]}, headers={'X-Requested-With': 'XMLHttpRequest', 'X-CSRF-Token': ''})
     assert_test("State-changing request without CSRF header is rejected (403 Forbidden)", res_csrf_blocked.status_code == 403)
     assert_test("CSRF error message returned", "csrf" in res_csrf_blocked.get_json().get('error', '').lower())
     client.post('/api/auth/logout')

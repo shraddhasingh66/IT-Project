@@ -1,3 +1,16 @@
+export type ProductLifecycleStatus = 'draft' | 'pending' | 'active' | 'rejected' | 'inactive';
+
+export interface ProductVariant {
+  id: number;
+  product_id: number;
+  sku?: string | null;
+  options: Record<string, string>;
+  price: number;
+  stock: number;
+  is_active: number | boolean;
+  is_default?: number | boolean;
+}
+
 export interface Product {
   id: number;
   name: string;
@@ -9,6 +22,9 @@ export interface Product {
   sku?: string;
   supplier_id?: number | null;
   supplier_name?: string;
+  seller_id?: number | null;
+  seller_name?: string;
+  seller_is_platform?: number | boolean;
   price: number;
   original_price?: number;
   quantity: number;
@@ -16,9 +32,12 @@ export interface Product {
   rating_count?: number;
   image?: string;
   image_url?: string;
+  image_public_id?: string | null;
   gallery_images?: string[];
   description?: string;
   is_active?: number | boolean;
+  status?: ProductLifecycleStatus;
+  variants?: ProductVariant[];
 }
 
 export interface User {
@@ -46,6 +65,7 @@ export interface Coupon {
 export interface CartItem {
   id: number;
   quantity: number;
+  variant_id?: number;
 }
 
 export interface VerifiedCartItem {
@@ -326,4 +346,51 @@ export interface SupplierStats {
   inactive_suppliers: number;
   total_products_supplied: number;
   categories_covered: string[];
+}
+
+export type SellerStatus = 'pending' | 'approved' | 'rejected' | 'suspended';
+export type VerificationStatus = 'unverified' | 'partially_verified' | 'verified';
+
+export interface SellerProfile {
+  id: number;
+  user_id?: number | null;
+  store_name: string;
+  store_description?: string;
+  contact_phone?: string;
+  phone_verified?: number | boolean;
+  phone_verified_at?: string;
+  is_platform?: number | boolean;
+  status: SellerStatus;
+  verification_status: VerificationStatus;
+  reapplication_count?: number;
+  created_at?: string;
+  updated_at?: string;
+  approved_at?: string;
+  rejected_at?: string;
+  rejection_reason?: string;
+  suspended_at?: string;
+  suspension_reason?: string;
+  applicant_name?: string;
+  applicant_email?: string;
+  auth_provider?: string;
+}
+
+export interface SellerStatusHistory {
+  id: number;
+  seller_id: number;
+  previous_status?: string | null;
+  new_status: string;
+  changed_by_email?: string;
+  reason?: string;
+  created_at?: string;
+}
+
+export interface SellerMeResponse {
+  has_profile: boolean;
+  profile: SellerProfile | null;
+  history: SellerStatusHistory[];
+  user_phone?: string | null;
+  user_phone_verified: boolean;
+  otp_configured: boolean;
+  otp_is_mock: boolean;
 }

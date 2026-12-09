@@ -17,6 +17,7 @@ from ..common.security import admin_required, log_admin_action, is_admin_email
 from ..common.validators import validate_image_file
 from ..database.seed import COUPONS
 from ..config import Config
+from ..products.services import set_product_default_variant_stock, restore_variant_stock_atomic
 
 logger = logging.getLogger('easycart.admin')
 
@@ -616,6 +617,15 @@ def api_admin_update_order_status(order_id):
             params.append(order_id)
             cursor.execute(f"UPDATE orders SET {', '.join(updates)} WHERE id = %s", tuple(params))
 
+            # Restore variant stock if transitioning into Cancelled from a non-cancelled state
+            if (
+                new_order_status == 'Cancelled'
+                and current_order_status not in ('Cancelled', 'Refunded', 'Returned')
+            ):
+                cursor.execute('SELECT product_id, variant_id, quantity FROM order_items WHERE order_id = %s', (order_id,))
+                for oi in cursor.fetchall():
+                    restore_variant_stock_atomic(cursor, oi['product_id'], oi.get('variant_id'), oi['quantity'])
+
             # Record Status Transition History (Phase 4.6)
             cursor.execute('''
                 INSERT INTO order_status_history (
@@ -766,7 +776,7 @@ def api_admin_update_inventory(product_id):
         return jsonify({'error': 'Product not found'}), 404
 
     old_qty = prod['quantity']
-    cursor.execute('UPDATE products SET quantity = %s WHERE id = %s', (new_quantity, product_id))
+    set_product_default_variant_stock(cursor, product_id, new_quantity)
     conn.commit()
     conn.close()
 

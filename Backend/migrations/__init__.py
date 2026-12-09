@@ -1,0 +1,1 @@
+"""EasyCart database migrations package."""

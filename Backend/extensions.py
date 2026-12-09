@@ -7,7 +7,7 @@ import time
 import secrets
 from collections import defaultdict
 from functools import wraps
-from flask import request, jsonify, session
+from flask import request, jsonify, session, current_app
 import logging
 
 logger = logging.getLogger('easycart.extensions')
@@ -87,20 +87,23 @@ def get_rate_limiter():
 
     return _limiter_instance
 
+def get_client_ip() -> str:
+    """Return resolved client IP (respects Werkzeug ProxyFix when configured)."""
+    return request.remote_addr or '127.0.0.1'
+
+
 def rate_limit(max_requests=30, window_seconds=60, error_message=None):
     """Decorator to enforce rate limiting by client IP or session user."""
     def decorator(f):
         @wraps(f)
         def decorated_function(*args, **kwargs):
             # In testing environments, bypass rate limiting if requested
-            if os.environ.get('TESTING') == 'True' and os.environ.get('DISABLE_RATE_LIMIT') == '1':
+            if getattr(current_app, 'testing', False) or os.environ.get('DISABLE_RATE_LIMIT') == '1':
                 return f(*args, **kwargs)
 
-            # Prefer authenticated user ID, fallback to client IP
+            # Prefer authenticated user ID, fallback to resolved client IP
             user_id = session.get('user_id')
-            ip = request.headers.get('X-Forwarded-For', request.remote_addr or '127.0.0.1')
-            if ',' in ip:
-                ip = ip.split(',')[0].strip()
+            ip = get_client_ip()
             
             key = f"{f.__name__}:{user_id if user_id else ip}"
             limiter = get_rate_limiter()
@@ -132,20 +135,12 @@ def verify_csrf_token():
         expected_token = generate_csrf_token()
 
     # Check header
-    received_token = request.headers.get('X-CSRF-Token')
-    
-    # Also support X-Requested-With for XMLHttpRequest / same-origin calls
-    is_xhr = request.headers.get('X-Requested-With') == 'XMLHttpRequest'
-    
-    # Validate token or valid XHR origin
+    received_token = request.headers.get('X-CSRF-Token') or ''
+
+    # Validate token with constant-time comparison (no tokenless XHR bypass)
     if received_token and secrets.compare_digest(received_token, expected_token):
         return None
-    elif is_xhr and not received_token:
-        # Same-origin custom header verification
-        return None
     elif received_token:
-        # Explicit token was sent but didn't match
         return jsonify({'error': 'Invalid or expired CSRF token. Please refresh the page.'}), 403
     else:
-        # State changing request with no CSRF token and no XHR header
-        return jsonify({'error': 'CSRF verification failed: Missing X-CSRF-Token or XMLHttpRequest header.'}), 403
+        return jsonify({'error': 'CSRF verification failed: Missing X-CSRF-Token header.'}), 403

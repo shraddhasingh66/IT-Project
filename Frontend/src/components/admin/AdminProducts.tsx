@@ -415,11 +415,19 @@ export const AdminProducts: React.FC = () => {
                             <div className="font-serif font-bold text-xs text-espresso dark:text-porcelain line-clamp-1 max-w-xs">
                               {p.name || p.title}
                             </div>
-                            <div className="flex items-center gap-2 mt-0.5">
+                            <div className="flex items-center gap-2 mt-0.5 flex-wrap">
                               <span className="font-mono text-[10px] text-mutedGrey bg-porcelain dark:bg-dark-elevated px-1.5 py-0.2 rounded border border-softBorder dark:border-dark-border">
                                 {p.sku || `SKU-${p.id}`}
                               </span>
                               <span className="text-[10px] text-mutedGrey font-mono">#{p.id}</span>
+                              <span className="text-[10px] px-1.5 py-0.2 rounded bg-bronze/10 text-bronze font-medium">
+                                {p.seller_name || 'EasyCart Official'}
+                              </span>
+                              {p.status && p.status !== 'active' && (
+                                <span className="text-[10px] px-1.5 py-0.2 rounded bg-amber-100 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300 uppercase font-semibold">
+                                  {p.status}
+                                </span>
+                              )}
                             </div>
                           </div>
                         </div>

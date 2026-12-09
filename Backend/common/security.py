@@ -6,7 +6,7 @@ and audit logging.
 import os
 import logging
 from functools import wraps
-from flask import session, jsonify, request
+from flask import session, jsonify, request, g
 from werkzeug.security import generate_password_hash, check_password_hash
 from ..config import parse_admin_emails, Config
 from ..database.connection import get_db
@@ -77,6 +77,46 @@ def login_required(f):
         return f(*args, **kwargs)
     return decorated_function
 
+
+def get_current_seller():
+    """Return the authenticated approved seller profile attached to Flask's request context."""
+    return getattr(g, 'current_seller', None)
+
+
+def seller_required(f):
+    """Enforce approved, non-suspended seller authorization derived strictly from authenticated session."""
+    @wraps(f)
+    def decorated_function(*args, **kwargs):
+        user_id = session.get('user_id')
+        if not user_id:
+            return jsonify({'error': 'Authentication required. Please sign in.'}), 401
+
+        conn = get_db()
+        cursor = conn.cursor()
+        cursor.execute('SELECT id, status FROM users WHERE id = %s', (user_id,))
+        user = cursor.fetchone()
+        if not user or user['status'] != 'active':
+            conn.close()
+            session.clear()
+            return jsonify({'error': 'Account inactive or revoked.'}), 403
+
+        cursor.execute('SELECT * FROM seller_profiles WHERE user_id = %s', (user_id,))
+        seller = cursor.fetchone()
+        conn.close()
+
+        if not seller:
+            return jsonify({'error': 'Seller profile required. Please apply to become a seller.'}), 403
+
+        if seller['status'] == 'suspended':
+            return jsonify({'error': 'Your seller account has been suspended.'}), 403
+
+        if seller['status'] != 'approved':
+            return jsonify({'error': f"Seller privileges require approval (current status: {seller['status']})."}), 403
+
+        g.current_seller = dict(seller)
+        return f(*args, **kwargs)
+    return decorated_function
+
 def verify_google_token(token: str, client_id: str = None):
     """Verify Google ID token signature, issuer, audience, and expiration.
     
@@ -133,9 +173,7 @@ def log_login_activity(user_id, email, ip, user_agent, status, method):
 def log_admin_action(admin_id, admin_email, action, target_type, target_id, details):
     """Record an administrator mutation in the admin_audit_logs table."""
     try:
-        ip = request.headers.get('X-Forwarded-For', request.remote_addr or '127.0.0.1')
-        if ',' in ip:
-            ip = ip.split(',')[0].strip()
+        ip = request.remote_addr or '127.0.0.1'
         conn = get_db()
         cursor = conn.cursor()
         cursor.execute('''

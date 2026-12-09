@@ -1,5 +1,5 @@
 import React from 'react';
-import { User as UserIcon, Mail, Calendar, ShieldCheck, LogOut, Package } from 'lucide-react';
+import { User as UserIcon, Mail, Calendar, ShieldCheck, LogOut, Package, Store } from 'lucide-react';
 import { Modal } from '../common/Modal';
 import { Button } from '../common/Button';
 import { useAuth } from '../../context/AuthContext';
@@ -7,9 +7,10 @@ import { useToast } from '../common/Toast';
 
 interface AccountModalProps {
   onNavigateOrders?: () => void;
+  onOpenSellerOnboarding?: () => void;
 }
 
-export const AccountModal: React.FC<AccountModalProps> = ({ onNavigateOrders }) => {
+export const AccountModal: React.FC<AccountModalProps> = ({ onNavigateOrders, onOpenSellerOnboarding }) => {
   const { user, accountModalOpen, setAccountModalOpen, logout } = useAuth();
   const { showToast } = useToast();
 
@@ -82,6 +83,20 @@ export const AccountModal: React.FC<AccountModalProps> = ({ onNavigateOrders }) 
               leftIcon={<Package className="w-4 h-4 text-bronze" />}
             >
               View Order History &amp; Invoices
+            </Button>
+          )}
+
+          {onOpenSellerOnboarding && (
+            <Button
+              onClick={() => {
+                setAccountModalOpen(false);
+                onOpenSellerOnboarding();
+              }}
+              variant="secondary"
+              className="w-full justify-start text-xs"
+              leftIcon={<Store className="w-4 h-4 text-bronze" />}
+            >
+              Become a Seller / Seller Status
             </Button>
           )}
 

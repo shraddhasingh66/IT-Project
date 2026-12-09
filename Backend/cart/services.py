@@ -5,9 +5,9 @@ validates stock levels, and applies promotional vouchers safely.
 """
 from datetime import datetime
 from ..database.connection import get_db
-from ..database.seed import COUPONS as DEFAULT_COUPONS
 from ..config import Config
 from ..common.validators import validate_cart_quantity
+from ..products.services import check_product_purchasable
 
 def get_coupon_rule(coupon_code: str, user_id=None, user_email=None):
     """Retrieve and validate coupon rule from database or fallback defaults.
@@ -64,11 +64,6 @@ def get_coupon_rule(coupon_code: str, user_id=None, user_email=None):
     except Exception:
         pass
     conn.close()
-
-    # Fallback to configured defaults
-    default_rule = DEFAULT_COUPONS.get(code_upper)
-    if default_rule:
-        return default_rule, None
     return None, f"Invalid promotional coupon code '{coupon_code}'."
 
 def calculate_cart_totals(items, coupon_code=None, user_id=None, user_email=None):
@@ -82,35 +77,35 @@ def calculate_cart_totals(items, coupon_code=None, user_id=None, user_email=None
 
     for item in items:
         pid = item.get('id')
+        variant_id = item.get('variant_id')
         raw_qty = item.get('quantity', 1)
         valid_qty, req_qty, err = validate_cart_quantity(raw_qty)
         if not valid_qty:
             stock_errors.append(f"Product ID {pid}: {err}")
             continue
 
-        cursor.execute('SELECT id, name, price, quantity, category, image, image_url FROM products WHERE id = %s', (pid,))
-        prod = cursor.fetchone()
-        if not prod:
-            stock_errors.append(f"Product ID {pid} is no longer available.")
+        ok, err_msg, resolved = check_product_purchasable(cursor, pid, variant_id=variant_id, req_qty=req_qty)
+        if not ok:
+            stock_errors.append(err_msg)
             continue
 
-        available_stock = prod['quantity']
-        if available_stock < req_qty:
-            stock_errors.append(f"'{prod['name']}' has only {available_stock} units available.")
-            continue
-
-        item_price = float(prod['price'])
+        item_price = float(resolved['price'])
         item_total = round(item_price * req_qty, 2)
         subtotal += item_total
 
         verified_items.append({
-            'id': prod['id'],
-            'name': prod['name'],
+            'id': resolved['product_id'],
+            'variant_id': resolved['variant_id'],
+            'variant_sku': resolved['variant_sku'],
+            'variant_options': resolved['variant_options'],
+            'name': resolved['name'],
             'price': item_price,
             'quantity': req_qty,
             'total': item_total,
-            'category': prod['category'],
-            'image': prod['image'] or prod.get('image_url')
+            'category': resolved['category'],
+            'image': resolved['image'],
+            'seller_id': resolved['seller_id'],
+            'seller_name': resolved['seller_name'],
         })
 
     conn.close()

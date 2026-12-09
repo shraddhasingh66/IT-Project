@@ -5,6 +5,7 @@ import { AdminProducts } from './AdminProducts';
 import { AdminInventory } from './AdminInventory';
 import { AdminCategories } from './AdminCategories';
 import { AdminSuppliers } from './AdminSuppliers';
+import { AdminSellers } from './AdminSellers';
 import { AdminOffers } from './AdminOffers';
 import { AdminOrders } from './AdminOrders';
 import { AdminSales } from './AdminSales';
@@ -37,6 +38,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         return <AdminCategories onNavigate={setCurrentTab} />;
       case 'suppliers':
         return <AdminSuppliers />;
+      case 'sellers':
+        return <AdminSellers />;
       case 'offers':
         return <AdminOffers />;
       case 'orders':

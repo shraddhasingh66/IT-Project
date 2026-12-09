@@ -20,8 +20,47 @@ if BACKEND_DIR not in sys.path:
 from Backend import create_app
 from Backend.config import TestingConfig
 from Backend.database.connection import get_db
-from Backend.database.models import init_db
+from Backend.migrate import run_migrations
 from Backend.database.seed import SEED_PRODUCTS, COUPONS
+
+
+class CSRFTestClient:
+    """Test client wrapper that mirrors Frontend/src/services/api.ts by forwarding the csrf_token cookie as X-CSRF-Token."""
+    def __init__(self, client):
+        self._client = client
+
+    def _inject_csrf(self, kwargs):
+        headers = dict(kwargs.get('headers') or {})
+        if 'X-CSRF-Token' not in headers:
+            cookie = self._client.get_cookie('csrf_token')
+            if cookie is not None and cookie.value:
+                headers['X-CSRF-Token'] = cookie.value
+            else:
+                with self._client.session_transaction() as sess:
+                    if 'csrf_token' not in sess:
+                        import secrets
+                        sess['csrf_token'] = secrets.token_hex(16)
+                    headers['X-CSRF-Token'] = sess['csrf_token']
+        kwargs['headers'] = headers
+        return kwargs
+
+    def get(self, *args, **kwargs):
+        return self._client.get(*args, **kwargs)
+
+    def post(self, *args, **kwargs):
+        return self._client.post(*args, **self._inject_csrf(kwargs))
+
+    def put(self, *args, **kwargs):
+        return self._client.put(*args, **self._inject_csrf(kwargs))
+
+    def patch(self, *args, **kwargs):
+        return self._client.patch(*args, **self._inject_csrf(kwargs))
+
+    def delete(self, *args, **kwargs):
+        return self._client.delete(*args, **self._inject_csrf(kwargs))
+
+    def __getattr__(self, name):
+        return getattr(self._client, name)
 
 class BaseTestCase(unittest.TestCase):
     """Base test case providing an isolated temporary SQLite database and test client."""
@@ -52,9 +91,9 @@ class BaseTestCase(unittest.TestCase):
         cls.app = create_app(TestingConfig)
         cls.app.config['SQLITE_DB_PATH'] = cls.db_path
 
-        # Initialize schema and seed data
+        # Initialize schema via migration system and seed test data
         with cls.app.app_context():
-            init_db(cls.db_path)
+            run_migrations(cls.db_path, auto_backup=False)
             conn = get_db(cls.db_path)
             cursor = conn.cursor()
 
@@ -64,14 +103,26 @@ class BaseTestCase(unittest.TestCase):
                 for cat in ["Electronics", "Fashion", "Home & Kitchen", "Beauty & Care", "Sports & Fitness", "Books & Stationery", "Grocery", "Toys & Accessories"]:
                     cursor.execute("INSERT OR IGNORE INTO categories (name, slug) VALUES (%s, %s)", (cat, cat.lower().replace(' ', '-')))
 
-            # Seed products
+            # Seed products with EasyCart Official ownership & default variant
             cursor.execute("SELECT COUNT(*) FROM products")
             if cursor.fetchone()[0] == 0:
+                from Backend.products.services import get_official_seller_id, create_product_variant
+                official_seller_id = get_official_seller_id(cursor)
                 for p in SEED_PRODUCTS:
+                    qty = p.get('quantity', 20)
                     cursor.execute("""
-                        INSERT OR IGNORE INTO products (id, name, category, price, original_price, quantity, rating, rating_count, image, description, is_active)
-                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 1)
-                    """, (p['id'], p['name'], p['category'], p['price'], p.get('original_price'), p.get('quantity', 20), p.get('rating', 4.5), p.get('rating_count', 10), p.get('image', ''), p.get('description', '')))
+                        INSERT OR IGNORE INTO products (id, name, category, price, original_price, quantity, rating, rating_count, image, description, seller_id, status, is_active)
+                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'active', 1)
+                    """, (p['id'], p['name'], p['category'], p['price'], p.get('original_price'), qty, p.get('rating', 4.5), p.get('rating_count', 10), p.get('image', ''), p.get('description', ''), official_seller_id))
+                    create_product_variant(
+                        cursor,
+                        product_id=p['id'],
+                        price=p['price'],
+                        stock=qty,
+                        sku=f"EC-SEED-{p['id']}",
+                        is_active=1,
+                        is_default=1,
+                    )
 
             # Seed authorized administrator
             cursor.execute("SELECT COUNT(*) FROM users WHERE email = 'suvrokayal2005@gmail.com'")
@@ -117,7 +168,7 @@ class BaseTestCase(unittest.TestCase):
                 os.environ.pop(key, None)
 
     def setUp(self):
-        self.client = self.app.test_client()
+        self.client = CSRFTestClient(self.app.test_client())
         # Set standard CSRF header on client
         self.client.environ_base['HTTP_X_REQUESTED_WITH'] = 'XMLHttpRequest'
 

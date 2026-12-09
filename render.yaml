@@ -20,5 +20,7 @@ services:
         sync: false            # Optional: Redis store for distributed rate limiting
       - key: FLASK_ENV
         value: "production"
+      - key: TRUSTED_PROXY_COUNT
+        value: "1"
       - key: PYTHON_VERSION
         value: "3.12.3"
