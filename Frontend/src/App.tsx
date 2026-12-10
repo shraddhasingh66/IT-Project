@@ -30,6 +30,7 @@ import {
 import { AdminDashboard } from './components/admin/AdminDashboard';
 import { AdminTab } from './components/admin/AdminLayout';
 import { SellerOnboardingModal } from './components/seller/SellerOnboardingModal';
+import { SellerPortalModal } from './components/seller/SellerPortalModal';
 
 export const App: React.FC = () => {
   const [products, setProducts] = useState<Product[]>([]);
@@ -73,6 +74,7 @@ export const App: React.FC = () => {
   const [currentOrder, setCurrentOrder] = useState<any | null>(null);
   const [ordersModalOpen, setOrdersModalOpen] = useState<boolean>(false);
   const [sellerModalOpen, setSellerModalOpen] = useState<boolean>(false);
+  const [sellerPortalOpen, setSellerPortalOpen] = useState<boolean>(false);
 
   const { applyCoupon, openCart } = useCart();
   const { isAuthenticated, user, openAuthModal, setAccountModalOpen } = useAuth();
@@ -286,11 +288,18 @@ export const App: React.FC = () => {
         <AccountModal
         onNavigateOrders={() => setOrdersModalOpen(true)}
         onOpenSellerOnboarding={() => setSellerModalOpen(true)}
+        onOpenSellerPortal={() => setSellerPortalOpen(true)}
       />
 
       <SellerOnboardingModal
         isOpen={sellerModalOpen}
         onClose={() => setSellerModalOpen(false)}
+        onOpenPortal={() => setSellerPortalOpen(true)}
+      />
+
+      <SellerPortalModal
+        isOpen={sellerPortalOpen}
+        onClose={() => setSellerPortalOpen(false)}
       />
       </>
     );
@@ -570,11 +579,18 @@ export const App: React.FC = () => {
       <AccountModal
         onNavigateOrders={() => setOrdersModalOpen(true)}
         onOpenSellerOnboarding={() => setSellerModalOpen(true)}
+        onOpenSellerPortal={() => setSellerPortalOpen(true)}
       />
 
       <SellerOnboardingModal
         isOpen={sellerModalOpen}
         onClose={() => setSellerModalOpen(false)}
+        onOpenPortal={() => setSellerPortalOpen(true)}
+      />
+
+      <SellerPortalModal
+        isOpen={sellerPortalOpen}
+        onClose={() => setSellerPortalOpen(false)}
       />
 
       <OrdersModal

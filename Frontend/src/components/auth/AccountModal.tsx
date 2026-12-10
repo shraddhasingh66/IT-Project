@@ -1,18 +1,35 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { User as UserIcon, Mail, Calendar, ShieldCheck, LogOut, Package, Store } from 'lucide-react';
 import { Modal } from '../common/Modal';
 import { Button } from '../common/Button';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../common/Toast';
+import { api } from '../../services/api';
 
 interface AccountModalProps {
   onNavigateOrders?: () => void;
   onOpenSellerOnboarding?: () => void;
+  onOpenSellerPortal?: () => void;
 }
 
-export const AccountModal: React.FC<AccountModalProps> = ({ onNavigateOrders, onOpenSellerOnboarding }) => {
+export const AccountModal: React.FC<AccountModalProps> = ({
+  onNavigateOrders,
+  onOpenSellerOnboarding,
+  onOpenSellerPortal,
+}) => {
   const { user, accountModalOpen, setAccountModalOpen, logout } = useAuth();
   const { showToast } = useToast();
+  const [sellerApproved, setSellerApproved] = useState(false);
+
+  useEffect(() => {
+    if (accountModalOpen && user) {
+      api.getSellerMe()
+        .then((res) => setSellerApproved(res.profile?.status === 'approved'))
+        .catch(() => setSellerApproved(false));
+    } else {
+      setSellerApproved(false);
+    }
+  }, [accountModalOpen, user]);
 
   if (!user) return null;
 
@@ -97,6 +114,20 @@ export const AccountModal: React.FC<AccountModalProps> = ({ onNavigateOrders, on
               leftIcon={<Store className="w-4 h-4 text-bronze" />}
             >
               Become a Seller / Seller Status
+            </Button>
+          )}
+
+          {onOpenSellerPortal && sellerApproved && (
+            <Button
+              onClick={() => {
+                setAccountModalOpen(false);
+                onOpenSellerPortal();
+              }}
+              variant="secondary"
+              className="w-full justify-start text-xs"
+              leftIcon={<Store className="w-4 h-4 text-bronze" />}
+            >
+              Open Seller Portal
             </Button>
           )}
 

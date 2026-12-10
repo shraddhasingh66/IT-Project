@@ -19,9 +19,10 @@ import { useToast } from '../common/Toast';
 interface SellerOnboardingModalProps {
   isOpen: boolean;
   onClose: () => void;
+  onOpenPortal?: () => void;
 }
 
-export const SellerOnboardingModal: React.FC<SellerOnboardingModalProps> = ({ isOpen, onClose }) => {
+export const SellerOnboardingModal: React.FC<SellerOnboardingModalProps> = ({ isOpen, onClose, onOpenPortal }) => {
   const { showToast } = useToast();
   const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -210,9 +211,23 @@ export const SellerOnboardingModal: React.FC<SellerOnboardingModalProps> = ({ is
                 )}
 
                 {profile.status === 'approved' && (
-                  <div className="p-3 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-900/40 text-xs text-emerald-700 dark:text-emerald-300 flex items-center gap-2">
-                    <ShieldCheck className="w-4 h-4 shrink-0" />
-                    <span>Your seller account is approved and verified.</span>
+                  <div className="p-3 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-900/40 text-xs text-emerald-700 dark:text-emerald-300 flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <ShieldCheck className="w-4 h-4 shrink-0" />
+                      <span>Your seller account is approved and verified.</span>
+                    </div>
+                    {onOpenPortal && (
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        onClick={() => {
+                          onClose();
+                          onOpenPortal();
+                        }}
+                      >
+                        Open Seller Portal
+                      </Button>
+                    )}
                   </div>
                 )}
 

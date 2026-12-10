@@ -9,9 +9,9 @@ interface CartContextType {
   couponCode: string;
   isCartOpen: boolean;
   cartCount: number;
-  addToCart: (productId: number, quantity?: number) => Promise<boolean>;
-  updateQuantity: (productId: number, quantity: number) => Promise<void>;
-  removeFromCart: (productId: number) => Promise<void>;
+  addToCart: (productId: number, quantity?: number, variantId?: number) => Promise<boolean>;
+  updateQuantity: (productId: number, quantity: number, variantId?: number | null) => Promise<void>;
+  removeFromCart: (productId: number, variantId?: number | null) => Promise<void>;
   clearCart: () => void;
   applyCoupon: (code: string) => Promise<{ success: boolean; message: string }>;
   removeCoupon: () => Promise<void>;
@@ -75,8 +75,16 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
     localStorage.setItem('easycart_cart', JSON.stringify(items));
   }, [items, couponCode, syncCartWithServer]);
 
-  const addToCart = async (productId: number, quantity = 1): Promise<boolean> => {
-    const existingIndex = items.findIndex((i) => i.id === productId);
+  const _matchesCartItem = (item: CartItem, productId: number, variantId?: number | null) => {
+    if (item.id !== productId) return false;
+    if (variantId !== undefined && variantId !== null) {
+      return item.variant_id === variantId;
+    }
+    return item.variant_id === undefined || item.variant_id === null;
+  };
+
+  const addToCart = async (productId: number, quantity = 1, variantId?: number): Promise<boolean> => {
+    const existingIndex = items.findIndex((i) => _matchesCartItem(i, productId, variantId));
     let updated: CartItem[];
 
     if (existingIndex > -1) {
@@ -86,26 +94,26 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
         quantity: updated[existingIndex].quantity + quantity,
       };
     } else {
-      updated = [...items, { id: productId, quantity }];
+      updated = [...items, variantId !== undefined ? { id: productId, quantity, variant_id: variantId } : { id: productId, quantity }];
     }
 
     setItems(updated);
     return true;
   };
 
-  const updateQuantity = async (productId: number, quantity: number) => {
+  const updateQuantity = async (productId: number, quantity: number, variantId?: number | null) => {
     if (quantity <= 0) {
-      await removeFromCart(productId);
+      await removeFromCart(productId, variantId);
       return;
     }
     const updated = items.map((item) =>
-      item.id === productId ? { ...item, quantity } : item
+      _matchesCartItem(item, productId, variantId) ? { ...item, quantity } : item
     );
     setItems(updated);
   };
 
-  const removeFromCart = async (productId: number) => {
-    const updated = items.filter((item) => item.id !== productId);
+  const removeFromCart = async (productId: number, variantId?: number | null) => {
+    const updated = items.filter((item) => !_matchesCartItem(item, productId, variantId));
     setItems(updated);
   };
 

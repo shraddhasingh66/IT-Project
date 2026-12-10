@@ -170,7 +170,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({ onProceedCheckout }) => 
                     <div className="space-y-3">
                       {(calculation?.items || []).map((item) => (
                         <div
-                          key={item.id}
+                          key={`${item.id}-${item.variant_id ?? 'def'}`}
                           className="flex items-center gap-3.5 p-3 rounded-xl bg-white dark:bg-dark-card border border-softBorder dark:border-dark-border shadow-luxury-sm"
                         >
                           {/* Thumbnail */}
@@ -187,6 +187,12 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({ onProceedCheckout }) => 
                             <h4 className="text-xs font-semibold text-espresso dark:text-porcelain truncate">
                               {item.name}
                             </h4>
+                            {(item.seller_name || item.variant_sku) && (
+                              <div className="text-[10px] text-mutedGrey truncate">
+                                {item.seller_name || 'EasyCart Official'}
+                                {item.variant_sku ? ` · ${item.variant_sku}` : ''}
+                              </div>
+                            )}
                             <div className="text-xs font-bold text-bronze dark:text-bronze-gold mt-0.5">
                               ₹{item.price.toLocaleString('en-IN')}
                             </div>
@@ -195,7 +201,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({ onProceedCheckout }) => 
                             <div className="flex items-center gap-2 mt-2">
                               <div className="flex items-center border border-softBorder dark:border-dark-border rounded-lg bg-porcelain/40 dark:bg-dark-elevated">
                                 <button
-                                  onClick={() => updateQuantity(item.id, item.quantity - 1)}
+                                  onClick={() => updateQuantity(item.id, item.quantity - 1, item.variant_id)}
                                   className="p-1 hover:text-bronze disabled:opacity-30 cursor-pointer"
                                 >
                                   <Minus className="w-3.5 h-3.5" />
@@ -204,7 +210,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({ onProceedCheckout }) => 
                                   {item.quantity}
                                 </span>
                                 <button
-                                  onClick={() => updateQuantity(item.id, item.quantity + 1)}
+                                  onClick={() => updateQuantity(item.id, item.quantity + 1, item.variant_id)}
                                   disabled={item.quantity >= item.max_stock}
                                   className="p-1 hover:text-bronze disabled:opacity-30 cursor-pointer"
                                 >
@@ -213,7 +219,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({ onProceedCheckout }) => 
                               </div>
 
                               <button
-                                onClick={() => removeFromCart(item.id)}
+                                onClick={() => removeFromCart(item.id, item.variant_id)}
                                 className="text-mutedGrey hover:text-rose-600 p-1 transition-colors cursor-pointer"
                                 title="Remove item"
                               >
@@ -349,6 +355,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({ onProceedCheckout }) => 
                     variant="primary"
                     size="lg"
                     className="w-full"
+                    disabled={(calculation.items?.length || 0) === 0 || (calculation.stock_errors?.length || 0) > 0}
                     rightIcon={<ArrowRight className="w-4 h-4" />}
                   >
                     Proceed to Express Checkout

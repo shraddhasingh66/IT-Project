@@ -14,14 +14,19 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product, onOpenDetail 
   const { items, addToCart } = useCart();
   const { showToast } = useToast();
 
-  const cartItem = items.find((i) => i.id === product.id);
+  const defaultVariant = product.variants?.find((v) => v.is_active) || product.variants?.[0];
+  const cartItem = items.find(
+    (i) => i.id === product.id && (defaultVariant ? i.variant_id === defaultVariant.id || i.variant_id === undefined : true)
+  );
   const cartQty = cartItem ? cartItem.quantity : 0;
-  const remainingStock = Math.max(0, product.quantity - cartQty);
+  const availableStock = defaultVariant ? defaultVariant.stock : product.quantity;
+  const displayPrice = defaultVariant ? defaultVariant.price : product.price;
+  const remainingStock = Math.max(0, availableStock - cartQty);
   const isOutOfStock = remainingStock <= 0;
 
   const discountPercent =
-    product.original_price && product.original_price > product.price
-      ? Math.round(((product.original_price - product.price) / product.original_price) * 100)
+    product.original_price && product.original_price > displayPrice
+      ? Math.round(((product.original_price - displayPrice) / product.original_price) * 100)
       : 0;
 
   const handleAddToCart = async (e: React.MouseEvent) => {
@@ -30,7 +35,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product, onOpenDetail 
       showToast(`Sorry, ${product.name} is out of stock`, 'error');
       return;
     }
-    await addToCart(product.id, 1);
+    await addToCart(product.id, 1, defaultVariant?.id);
     showToast(`Added ${product.name} to your bag!`, 'success');
   };
 
@@ -86,13 +91,16 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product, onOpenDetail 
         <h3 className="text-sm font-medium text-espresso dark:text-porcelain line-clamp-2 mt-1 leading-snug group-hover:text-bronze transition-colors">
           {product.name}
         </h3>
+        <span className="text-[10px] text-mutedGrey dark:text-dark-muted mt-0.5 truncate">
+          Sold by {product.seller_name || 'EasyCart Official'}
+        </span>
 
         {/* Pricing */}
         <div className="mt-auto pt-3 flex items-baseline gap-2">
           <span className="text-base sm:text-lg font-bold text-espresso dark:text-porcelain">
-            ₹{product.price.toLocaleString('en-IN')}
+            ₹{displayPrice.toLocaleString('en-IN')}
           </span>
-          {product.original_price && product.original_price > product.price && (
+          {product.original_price && product.original_price > displayPrice && (
             <span className="text-xs text-mutedGrey line-through">
               ₹{product.original_price.toLocaleString('en-IN')}
             </span>

@@ -70,6 +70,9 @@ export interface CartItem {
 
 export interface VerifiedCartItem {
   id: number;
+  variant_id?: number | null;
+  variant_sku?: string | null;
+  variant_options?: string | null;
   name: string;
   category: string;
   price: number;
@@ -79,6 +82,8 @@ export interface VerifiedCartItem {
   quantity: number;
   max_stock: number;
   total: number;
+  seller_id?: number | null;
+  seller_name?: string | null;
 }
 
 export interface AppliedCoupon {
@@ -373,6 +378,23 @@ export interface SellerProfile {
   applicant_name?: string;
   applicant_email?: string;
   auth_provider?: string;
+}
+
+export interface SellerDashboardResponse {
+  seller: SellerProfile;
+  metrics: {
+    total_products: number;
+    active_products: number;
+    pending_products: number;
+    rejected_products: number;
+    draft_products: number;
+    inactive_products: number;
+    total_stock: number;
+    low_stock_count: number;
+    out_of_stock_count: number;
+  };
+  recent_activity: SellerStatusHistory[];
+  recent_products: Product[];
 }
 
 export interface SellerStatusHistory {

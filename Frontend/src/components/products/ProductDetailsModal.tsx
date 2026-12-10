@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { Star, ShieldCheck, Truck, RefreshCw, Plus, Minus, ShoppingBag, Check, Building2 } from 'lucide-react';
-import { Product } from '../../types';
+import { Star, ShieldCheck, Truck, RefreshCw, Plus, Minus, ShoppingBag, Check, Building2, Store } from 'lucide-react';
+import { Product, ProductVariant } from '../../types';
 import { api, getProductImage } from '../../services/api';
 import { Modal } from '../common/Modal';
 import { Button } from '../common/Button';
@@ -25,6 +25,9 @@ export const ProductDetailsModal: React.FC<ProductDetailsModalProps> = ({
   const [imgSrc, setImgSrc] = useState<string>('');
   const [allImages, setAllImages] = useState<string[]>([]);
   const [supplierName, setSupplierName] = useState<string | null>(null);
+  const [variants, setVariants] = useState<ProductVariant[]>([]);
+  const [selectedVariant, setSelectedVariant] = useState<ProductVariant | null>(null);
+  const [sellerName, setSellerName] = useState<string>('EasyCart Official');
 
   const { items, addToCart } = useCart();
   const { showToast } = useToast();
@@ -39,6 +42,10 @@ export const ProductDetailsModal: React.FC<ProductDetailsModalProps> = ({
       const combined = [primary, ...gallery.filter((g) => g && g !== primary)];
       setAllImages(combined);
       setSupplierName(product.supplier_name || null);
+      setSellerName(product.seller_name || 'EasyCart Official');
+      const initialVars = product.variants || [];
+      setVariants(initialVars);
+      setSelectedVariant(initialVars.find((v) => v.is_active) || initialVars[0] || null);
 
       fetchFullDetails(product.id);
     }
@@ -53,6 +60,13 @@ export const ProductDetailsModal: React.FC<ProductDetailsModalProps> = ({
       if (data.product?.supplier_name) {
         setSupplierName(data.product.supplier_name);
       }
+      if (data.product?.seller_name) {
+        setSellerName(data.product.seller_name);
+      }
+      if (Array.isArray(data.product?.variants)) {
+        setVariants(data.product.variants);
+        setSelectedVariant(data.product.variants.find((v) => v.is_active) || data.product.variants[0] || null);
+      }
     } catch (err) {
       console.error('Failed to load full product details:', err);
     }
@@ -60,14 +74,20 @@ export const ProductDetailsModal: React.FC<ProductDetailsModalProps> = ({
 
   if (!product) return null;
 
-  const cartItem = items.find((i) => i.id === product.id);
+  const activePrice = selectedVariant ? selectedVariant.price : product.price;
+  const activeStock = selectedVariant ? (selectedVariant.is_active ? selectedVariant.stock : 0) : product.quantity;
+  const activeSku = selectedVariant?.sku || product.sku;
+
+  const cartItem = items.find(
+    (i) => i.id === product.id && (selectedVariant ? i.variant_id === selectedVariant.id : i.variant_id === undefined)
+  );
   const cartQty = cartItem ? cartItem.quantity : 0;
-  const remainingStock = Math.max(0, product.quantity - cartQty);
-  const isOutOfStock = remainingStock <= 0;
+  const remainingStock = Math.max(0, activeStock - cartQty);
+  const isOutOfStock = remainingStock <= 0 || (selectedVariant ? !selectedVariant.is_active : false);
 
   const discountPercent =
-    product.original_price && product.original_price > product.price
-      ? Math.round(((product.original_price - product.price) / product.original_price) * 100)
+    product.original_price && product.original_price > activePrice
+      ? Math.round(((product.original_price - activePrice) / product.original_price) * 100)
       : 0;
 
   const handleAddToCart = async () => {
@@ -76,7 +96,7 @@ export const ProductDetailsModal: React.FC<ProductDetailsModalProps> = ({
       showToast(`Only ${remainingStock} items available in stock`, 'error');
       return;
     }
-    await addToCart(product.id, quantity);
+    await addToCart(product.id, quantity, selectedVariant?.id);
     showToast(`Added ${quantity} × ${product.name} to your bag!`, 'success');
     onClose();
   };
@@ -134,9 +154,9 @@ export const ProductDetailsModal: React.FC<ProductDetailsModalProps> = ({
                 <span className="text-xs font-semibold uppercase tracking-widest text-bronze dark:text-bronze-gold">
                   {product.category}
                 </span>
-                {product.sku && (
+                {activeSku && (
                   <span className="font-mono text-[10px] text-mutedGrey bg-porcelain dark:bg-dark-elevated px-2 py-0.5 rounded border border-softBorder dark:border-dark-border">
-                    {product.sku}
+                    {activeSku}
                   </span>
                 )}
               </div>
@@ -144,6 +164,11 @@ export const ProductDetailsModal: React.FC<ProductDetailsModalProps> = ({
               <h2 className="font-serif text-xl sm:text-2xl font-semibold text-espresso dark:text-porcelain mt-1 leading-snug">
                 {product.name}
               </h2>
+
+              <div className="flex items-center gap-1.5 text-xs text-mutedGrey dark:text-dark-muted mt-1">
+                <Store className="w-3.5 h-3.5 text-bronze" />
+                <span>Sold by <strong className="text-espresso dark:text-porcelain">{sellerName}</strong></span>
+              </div>
 
               {/* Rating */}
               <div className="flex items-center gap-2 mt-2">
@@ -161,9 +186,9 @@ export const ProductDetailsModal: React.FC<ProductDetailsModalProps> = ({
             <div className="p-4 rounded-xl bg-ivory dark:bg-dark-card border border-softBorder dark:border-dark-border">
               <div className="flex items-baseline gap-3">
                 <span className="text-2xl sm:text-3xl font-bold text-espresso dark:text-porcelain">
-                  ₹{product.price.toLocaleString('en-IN')}
+                  ₹{activePrice.toLocaleString('en-IN')}
                 </span>
-                {product.original_price && product.original_price > product.price && (
+                {product.original_price && product.original_price > activePrice && (
                   <span className="text-sm text-mutedGrey line-through">
                     ₹{product.original_price.toLocaleString('en-IN')}
                   </span>
@@ -173,6 +198,45 @@ export const ProductDetailsModal: React.FC<ProductDetailsModalProps> = ({
                 Inclusive of all applicable taxes. Complimentary express dispatch on orders above ₹999.
               </p>
             </div>
+
+            {/* Variant Selector */}
+            {variants.length > 0 && (
+              <div>
+                <span className="text-[10px] font-semibold text-mutedGrey uppercase tracking-widest block mb-2">
+                  Select Variant
+                </span>
+                <div className="flex flex-wrap gap-2">
+                  {variants.map((v) => {
+                    const optEntries = v.options ? Object.entries(v.options) : [];
+                    const label = optEntries.length > 0
+                      ? optEntries.map(([k, val]) => `${k}: ${val}`).join(' / ')
+                      : (v.sku || `Option #${v.id}`);
+                    const isSelected = selectedVariant?.id === v.id;
+                    const vInactive = !v.is_active || v.stock <= 0;
+                    return (
+                      <button
+                        key={v.id}
+                        type="button"
+                        onClick={() => {
+                          setSelectedVariant(v);
+                          setQuantity(1);
+                        }}
+                        className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition-all cursor-pointer ${
+                          isSelected
+                            ? 'bg-espresso text-porcelain border-espresso dark:bg-bronze dark:text-espresso dark:border-bronze'
+                            : vInactive
+                            ? 'bg-stone-light/40 text-mutedGrey border-softBorder opacity-60'
+                            : 'bg-white dark:bg-dark-card text-espresso dark:text-porcelain border-softBorder dark:border-dark-border hover:border-bronze'
+                        }`}
+                      >
+                        {label} &middot; ₹{v.price.toLocaleString('en-IN')}
+                        {!v.is_active ? ' (Unavailable)' : v.stock <= 0 ? ' (Out of stock)' : ''}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             {/* Description */}
             <div>
@@ -243,7 +307,7 @@ export const ProductDetailsModal: React.FC<ProductDetailsModalProps> = ({
                   className="flex-1"
                   leftIcon={<ShoppingBag className="w-4 h-4" />}
                 >
-                  Add to Shopping Bag • ₹{(product.price * quantity).toLocaleString('en-IN')}
+                  Add to Shopping Bag • ₹{(activePrice * quantity).toLocaleString('en-IN')}
                 </Button>
               </div>
             )}

@@ -157,7 +157,8 @@ export const AdminProducts: React.FC = () => {
     setFormSupplierId(p.supplier_id || '');
     setFormPrice(p.price);
     setFormOriginalPrice(p.original_price || p.price * 1.25);
-    setFormQuantity(p.quantity);
+    const defVar = p.variants?.find((v) => v.is_default) || p.variants?.[0];
+    setFormQuantity(defVar ? defVar.stock : p.quantity);
     setFormDescription(p.description || '');
     setPrimaryImageUrl(p.image_url || p.image || '/banner/Electronics.png');
     setGalleryImages(Array.isArray(p.gallery_images) ? p.gallery_images : []);

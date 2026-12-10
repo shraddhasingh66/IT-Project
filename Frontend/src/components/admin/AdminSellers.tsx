@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
-import { Store, CheckCircle2, XCircle, AlertTriangle, RefreshCw, History } from 'lucide-react';
+import { Store, CheckCircle2, XCircle, AlertTriangle, RefreshCw, History, Package } from 'lucide-react';
 import { api } from '../../services/api';
-import { SellerProfile, SellerStatusHistory } from '../../types';
+import { SellerProfile, SellerStatusHistory, Product } from '../../types';
 import { Button } from '../common/Button';
 import { useToast } from '../common/Toast';
 
@@ -12,6 +12,7 @@ export const AdminSellers: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [selectedSeller, setSelectedSeller] = useState<SellerProfile | null>(null);
   const [history, setHistory] = useState<SellerStatusHistory[]>([]);
+  const [sellerProducts, setSellerProducts] = useState<Product[]>([]);
   const [actionReason, setActionReason] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -33,12 +34,32 @@ export const AdminSellers: React.FC = () => {
 
   const openDetail = async (seller: SellerProfile) => {
     try {
-      const res = await api.adminGetSellerDetail(seller.id);
+      const [res, prodRes] = await Promise.all([
+        api.adminGetSellerDetail(seller.id),
+        api.adminGetSellerProducts(seller.id),
+      ]);
       setSelectedSeller(res.seller);
       setHistory(res.history || []);
+      setSellerProducts(prodRes.products || []);
       setActionReason('');
     } catch (err: any) {
       showToast(err.message || 'Failed to load seller details', 'error');
+    }
+  };
+
+  const handleProductModeration = async (productId: number, status: 'active' | 'rejected') => {
+    try {
+      setBusy(true);
+      await api.toggleProductStatus(productId, undefined, status);
+      showToast(`Product marked as ${status}`, 'success');
+      if (selectedSeller) {
+        const prodRes = await api.adminGetSellerProducts(selectedSeller.id);
+        setSellerProducts(prodRes.products || []);
+      }
+    } catch (err: any) {
+      showToast(err.message || 'Failed to update product status', 'error');
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -190,6 +211,40 @@ export const AdminSellers: React.FC = () => {
                   </div>
                 </div>
               )}
+
+              <div className="pt-2 border-t border-softBorder dark:border-dark-border space-y-2">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-espresso dark:text-porcelain">
+                  <Package className="w-3.5 h-3.5 text-bronze" /> Seller Products ({sellerProducts.length})
+                </div>
+                {sellerProducts.length === 0 ? (
+                  <p className="text-[11px] text-mutedGrey">No products listed by this seller yet.</p>
+                ) : (
+                  <div className="space-y-2 max-h-48 overflow-y-auto">
+                    {sellerProducts.map((p) => (
+                      <div key={p.id} className="p-2.5 rounded-lg bg-ivory dark:bg-dark-card border border-softBorder dark:border-dark-border text-[11px] flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="font-semibold truncate">{p.name}</div>
+                          <div className="text-mutedGrey">
+                            ₹{p.price.toLocaleString('en-IN')} &middot; Stock: {p.quantity} &middot; <span className="uppercase font-semibold">{p.status || 'active'}</span>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          {p.status !== 'active' && (
+                            <Button size="sm" variant="primary" isLoading={busy} onClick={() => handleProductModeration(p.id, 'active')}>
+                              Approve
+                            </Button>
+                          )}
+                          {p.status !== 'rejected' && !selectedSeller.is_platform && (
+                            <Button size="sm" variant="outline" isLoading={busy} onClick={() => handleProductModeration(p.id, 'rejected')}>
+                              Reject
+                            </Button>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
 
               <div className="pt-2 border-t border-softBorder dark:border-dark-border space-y-2">
                 <div className="flex items-center gap-1.5 text-xs font-semibold text-espresso dark:text-porcelain">

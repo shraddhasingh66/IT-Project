@@ -640,6 +640,65 @@ export const api = {
     });
     return handleResponse(res);
   },
+
+  async adminGetSellerProducts(id: number): Promise<{ seller: SellerProfile; products: Product[] }> {
+    const res = await apiFetch(`${API_BASE}/admin/sellers/${id}/products`);
+    return handleResponse(res);
+  },
+
+  // Seller Dashboard & Product Management (Approved Sellers)
+  async getSellerDashboard(): Promise<import('../types').SellerDashboardResponse> {
+    const res = await apiFetch(`${API_BASE}/seller/dashboard`);
+    return handleResponse(res);
+  },
+
+  async getSellerProducts(): Promise<{ products: Product[] }> {
+    const res = await apiFetch(`${API_BASE}/seller/products`);
+    return handleResponse(res);
+  },
+
+  async createSellerProduct(data: Partial<Product> & { variant_options?: Record<string, string> }): Promise<{ success: boolean; product: Product }> {
+    const res = await apiFetch(`${API_BASE}/seller/products`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    });
+    return handleResponse(res);
+  },
+
+  async updateSellerProduct(id: number, data: Partial<Product>): Promise<{ success: boolean; product: Product }> {
+    const res = await apiFetch(`${API_BASE}/seller/products/${id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    });
+    return handleResponse(res);
+  },
+
+  async addSellerProductVariant(
+    productId: number,
+    variant: { price: number; stock: number; sku?: string; options?: Record<string, string>; is_active?: boolean; is_default?: boolean }
+  ): Promise<{ success: boolean; variant: import('../types').ProductVariant }> {
+    const res = await apiFetch(`${API_BASE}/seller/products/${productId}/variants`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(variant),
+    });
+    return handleResponse(res);
+  },
+
+  async updateSellerProductVariant(
+    productId: number,
+    variantId: number,
+    variant: { price?: number; stock?: number; sku?: string; options?: Record<string, string>; is_active?: boolean }
+  ): Promise<{ success: boolean; variant: import('../types').ProductVariant }> {
+    const res = await apiFetch(`${API_BASE}/seller/products/${productId}/variants/${variantId}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(variant),
+    });
+    return handleResponse(res);
+  },
 };
 
 // Image resolution helper

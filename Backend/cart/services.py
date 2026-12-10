@@ -101,6 +101,7 @@ def calculate_cart_totals(items, coupon_code=None, user_id=None, user_email=None
             'name': resolved['name'],
             'price': item_price,
             'quantity': req_qty,
+            'max_stock': int(resolved['stock']),
             'total': item_total,
             'category': resolved['category'],
             'image': resolved['image'],

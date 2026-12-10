@@ -2,13 +2,24 @@
 EasyCart Seller Identity, OTP Verification, Application & Admin Review Blueprint.
 """
 import os
+import json
+import time
+import secrets
 import logging
 from datetime import datetime, timedelta
 from flask import Blueprint, request, jsonify, session
 
 from ..database.connection import get_db
-from ..common.security import login_required, admin_required, log_admin_action
+from ..common.security import login_required, admin_required, seller_required, get_current_seller, log_admin_action
 from ..extensions import rate_limit, get_client_ip
+from ..products.services import (
+    sync_product_status_and_active,
+    sync_product_quantity,
+    create_product_variant,
+    set_product_default_variant_stock,
+    get_variants_for_product,
+    _deserialize_variant,
+)
 from .otp_provider import normalize_india_e164, get_otp_provider
 
 logger = logging.getLogger('easycart.sellers')
@@ -591,3 +602,394 @@ def admin_reinstate_seller(seller_id):
     data = request.get_json(silent=True) or {}
     reason = str(data.get('reason', 'Seller reinstated by administrator')).strip()
     return _transition_seller_status(seller_id, 'approved', reason)
+
+
+@sellers_bp.route('/api/admin/sellers/<int:seller_id>/products', methods=['GET'])
+@admin_required
+def admin_get_seller_products(seller_id):
+    """List all products and variants owned by a specific seller for administrative review."""
+    conn = get_db()
+    cursor = conn.cursor()
+    cursor.execute('SELECT id, store_name, status, is_platform FROM seller_profiles WHERE id = %s', (seller_id,))
+    seller = cursor.fetchone()
+    if not seller:
+        conn.close()
+        return jsonify({'error': 'Seller profile not found.'}), 404
+
+    cursor.execute('SELECT * FROM products WHERE seller_id = %s ORDER BY id DESC', (seller_id,))
+    rows = cursor.fetchall()
+    products = []
+    for r in rows:
+        p = dict(r)
+        if p.get('gallery_images') and isinstance(p['gallery_images'], str):
+            try:
+                p['gallery_images'] = json.loads(p['gallery_images'])
+            except Exception:
+                p['gallery_images'] = []
+        elif not p.get('gallery_images'):
+            p['gallery_images'] = []
+        p['variants'] = get_variants_for_product(cursor, p['id'], include_inactive=True)
+        products.append(p)
+    conn.close()
+    return jsonify({'seller': dict(seller), 'products': products})
+
+
+# ===========================================================================
+# Seller Dashboard & Product Management Endpoints (Approved Sellers Only)
+# ===========================================================================
+
+def _hydrate_seller_products(cursor, rows):
+    products = []
+    product_ids = []
+    for r in rows:
+        p = dict(r)
+        if p.get('gallery_images') and isinstance(p['gallery_images'], str):
+            try:
+                p['gallery_images'] = json.loads(p['gallery_images'])
+            except Exception:
+                p['gallery_images'] = []
+        elif not p.get('gallery_images'):
+            p['gallery_images'] = []
+        p['variants'] = []
+        products.append(p)
+        product_ids.append(p['id'])
+
+    if product_ids:
+        placeholders = ', '.join(['%s'] * len(product_ids))
+        cursor.execute(
+            f"SELECT * FROM product_variants WHERE product_id IN ({placeholders}) ORDER BY is_default DESC, id ASC",
+            tuple(product_ids),
+        )
+        by_pid = {}
+        for vr in cursor.fetchall():
+            dv = _deserialize_variant(vr)
+            by_pid.setdefault(dv['product_id'], []).append(dv)
+        for p in products:
+            p['variants'] = by_pid.get(p['id'], [])
+    return products
+
+
+@sellers_bp.route('/api/seller/dashboard', methods=['GET'])
+@seller_required
+def get_seller_dashboard():
+    """Return real dashboard metrics, inventory overview, and recent activity for the authenticated seller."""
+    seller = get_current_seller()
+    seller_id = seller['id']
+
+    conn = get_db()
+    cursor = conn.cursor()
+
+    cursor.execute('SELECT * FROM products WHERE seller_id = %s ORDER BY id DESC', (seller_id,))
+    products = _hydrate_seller_products(cursor, cursor.fetchall())
+
+    total_products = len(products)
+    active_products = sum(1 for p in products if (p.get('status') or 'active') == 'active')
+    pending_products = sum(1 for p in products if p.get('status') == 'pending')
+    rejected_products = sum(1 for p in products if p.get('status') == 'rejected')
+    draft_products = sum(1 for p in products if p.get('status') == 'draft')
+    inactive_products = sum(1 for p in products if p.get('status') == 'inactive')
+
+    total_stock = sum(int(p.get('quantity') or 0) for p in products)
+    low_stock_count = sum(1 for p in products if 0 < int(p.get('quantity') or 0) <= 5)
+    out_of_stock_count = sum(1 for p in products if int(p.get('quantity') or 0) == 0)
+
+    cursor.execute('''
+        SELECT id, previous_status, new_status, reason, created_at
+        FROM seller_status_history
+        WHERE seller_id = %s
+        ORDER BY created_at DESC, id DESC
+        LIMIT 10
+    ''', (seller_id,))
+    recent_activity = [dict(r) for r in cursor.fetchall()]
+
+    conn.close()
+    return jsonify({
+        'seller': seller,
+        'metrics': {
+            'total_products': total_products,
+            'active_products': active_products,
+            'pending_products': pending_products,
+            'rejected_products': rejected_products,
+            'draft_products': draft_products,
+            'inactive_products': inactive_products,
+            'total_stock': total_stock,
+            'low_stock_count': low_stock_count,
+            'out_of_stock_count': out_of_stock_count,
+        },
+        'recent_activity': recent_activity,
+        'recent_products': products[:5],
+    })
+
+
+@sellers_bp.route('/api/seller/products', methods=['GET'])
+@seller_required
+def list_seller_products():
+    """List products owned strictly by the authenticated approved seller."""
+    seller = get_current_seller()
+    conn = get_db()
+    cursor = conn.cursor()
+    cursor.execute('SELECT * FROM products WHERE seller_id = %s ORDER BY id DESC', (seller['id'],))
+    products = _hydrate_seller_products(cursor, cursor.fetchall())
+    conn.close()
+    return jsonify({'products': products})
+
+
+@sellers_bp.route('/api/seller/products', methods=['POST'])
+@seller_required
+def create_seller_product():
+    """Create a new product owned by the authenticated approved seller (starts as pending or draft)."""
+    seller = get_current_seller()
+    data = request.get_json(silent=True) or {}
+
+    name = str(data.get('name', '')).strip()
+    category = str(data.get('category', 'Electronics')).strip() or 'Electronics'
+    try:
+        quantity = int(data.get('quantity', 0))
+        price = float(data.get('price', 0.0))
+        original_price = float(data.get('original_price', price * 1.2))
+    except (TypeError, ValueError):
+        return jsonify({'error': 'Invalid numeric price or quantity.'}), 400
+
+    if not name or len(name) < 2 or price < 0 or quantity < 0:
+        return jsonify({'error': 'Valid product name, non-negative price, and non-negative quantity are required.'}), 400
+
+    # Seller-submitted products can only start as 'draft' or 'pending' (never self-published as 'active')
+    requested_status = str(data.get('status', 'pending')).strip().lower()
+    if requested_status not in ('draft', 'pending'):
+        return jsonify({'error': "New seller products must start as 'pending' or 'draft'."}), 400
+
+    status_str, is_active = sync_product_status_and_active(status=requested_status)
+
+    image_url = str(data.get('image_url') or data.get('image') or '/static/images/p1.svg').strip()
+    image_public_id = data.get('image_public_id')
+    description = str(data.get('description', '')).strip() or 'Marketplace seller product listing.'
+    sku = str(data.get('sku') or '').strip() or f"EC-S{seller['id']}-{int(time.time()) % 100000:05d}-{secrets.token_hex(2).upper()}"
+    gallery_images = data.get('gallery_images')
+    gallery_images_str = json.dumps(gallery_images) if isinstance(gallery_images, list) else (gallery_images or '[]')
+
+    conn = get_db()
+    cursor = conn.cursor()
+    try:
+        cursor.execute('''
+            INSERT INTO products (
+                name, category, price, original_price, quantity, rating, rating_count,
+                image, image_url, image_public_id, description, category_id, subcategory_id,
+                nested_category_id, sku, supplier_id, seller_id, gallery_images, is_active, status
+            )
+            VALUES (%s, %s, %s, %s, %s, 4.5, 0, %s, %s, %s, %s, %s, %s, %s, %s, NULL, %s, %s, %s, %s)
+            RETURNING id
+        ''', (
+            name, category, price, original_price, quantity,
+            image_url, image_url, image_public_id, description,
+            data.get('category_id'), data.get('subcategory_id'), data.get('nested_category_id'),
+            sku, seller['id'], gallery_images_str, is_active, status_str
+        ))
+        new_id = cursor.fetchone()['id']
+
+        create_product_variant(
+            cursor,
+            product_id=new_id,
+            price=price,
+            stock=quantity,
+            sku=sku,
+            options=data.get('variant_options') or {},
+            is_active=1,
+            is_default=1,
+        )
+        conn.commit()
+        cursor.execute('SELECT * FROM products WHERE id = %s', (new_id,))
+        product = _hydrate_seller_products(cursor, [cursor.fetchone()])[0]
+        conn.close()
+        return jsonify({'success': True, 'product': product}), 201
+    except Exception as exc:
+        conn.rollback()
+        conn.close()
+        return jsonify({'error': f'Failed to create product: {exc}'}), 400
+
+
+@sellers_bp.route('/api/seller/products/<int:product_id>', methods=['PUT'])
+@seller_required
+def update_seller_product(product_id):
+    """Update a product owned strictly by the authenticated seller."""
+    seller = get_current_seller()
+    data = request.get_json(silent=True) or {}
+
+    conn = get_db()
+    cursor = conn.cursor()
+    cursor.execute('SELECT * FROM products WHERE id = %s', (product_id,))
+    existing = cursor.fetchone()
+    if not existing:
+        conn.close()
+        return jsonify({'error': 'Product not found.'}), 404
+    if existing.get('seller_id') != seller['id']:
+        conn.close()
+        return jsonify({'error': 'Access denied: you do not own this product.'}), 403
+
+    try:
+        name = str(data.get('name', existing['name'])).strip()
+        category = str(data.get('category', existing['category'])).strip()
+        quantity = int(data.get('quantity', existing['quantity']))
+        price = float(data.get('price', existing['price']))
+        original_price = float(data.get('original_price', existing.get('original_price') or price))
+        description = str(data.get('description', existing.get('description') or '')).strip()
+        image_url = str(data.get('image_url', existing.get('image_url') or existing.get('image') or '')).strip()
+        image_public_id = data.get('image_public_id', existing.get('image_public_id'))
+        sku = str(data.get('sku', existing.get('sku') or '')).strip() or existing.get('sku')
+    except (TypeError, ValueError):
+        conn.close()
+        return jsonify({'error': 'Invalid product field values.'}), 400
+
+    if not name or price < 0 or quantity < 0:
+        conn.close()
+        return jsonify({'error': 'Product name, price, and stock must be valid.'}), 400
+
+    # Enforce seller lifecycle permissions: sellers cannot self-approve ('active')
+    current_status = (existing.get('status') or 'pending').lower()
+    requested_status = data.get('status')
+    if requested_status is not None:
+        req_s = str(requested_status).strip().lower()
+        if req_s == 'active' and current_status != 'active':
+            conn.close()
+            return jsonify({'error': 'Products require administrator approval to become active.'}), 403
+        if req_s not in ('draft', 'pending', 'inactive', 'active'):
+            conn.close()
+            return jsonify({'error': f"Invalid seller status transition to '{req_s}'."}), 400
+        status_str, is_active = sync_product_status_and_active(status=req_s)
+    else:
+        status_str, is_active = sync_product_status_and_active(
+            existing_status=current_status,
+            existing_active=existing.get('is_active', 1),
+        )
+
+    gallery_images = data.get('gallery_images', existing.get('gallery_images'))
+    gallery_images_str = json.dumps(gallery_images) if isinstance(gallery_images, list) else (gallery_images or '[]')
+
+    try:
+        cursor.execute('''
+            UPDATE products
+            SET name = %s, category = %s, price = %s, original_price = %s,
+                description = %s, image = %s, image_url = %s, image_public_id = %s,
+                sku = %s, gallery_images = %s, is_active = %s, status = %s
+            WHERE id = %s AND seller_id = %s
+        ''', (
+            name, category, price, original_price,
+            description, image_url, image_url, image_public_id,
+            sku, gallery_images_str, is_active, status_str,
+            product_id, seller['id']
+        ))
+
+        set_product_default_variant_stock(cursor, product_id=product_id, new_stock=quantity, new_price=price, sku=sku)
+        conn.commit()
+        cursor.execute('SELECT * FROM products WHERE id = %s', (product_id,))
+        updated = _hydrate_seller_products(cursor, [cursor.fetchone()])[0]
+        conn.close()
+        return jsonify({'success': True, 'product': updated})
+    except Exception as exc:
+        conn.rollback()
+        conn.close()
+        return jsonify({'error': f'Failed to update product: {exc}'}), 400
+
+
+@sellers_bp.route('/api/seller/products/<int:product_id>/variants', methods=['POST'])
+@seller_required
+def add_seller_product_variant(product_id):
+    """Create a variant for a product owned strictly by the authenticated seller."""
+    seller = get_current_seller()
+    data = request.get_json(silent=True) or {}
+
+    conn = get_db()
+    cursor = conn.cursor()
+    cursor.execute('SELECT * FROM products WHERE id = %s', (product_id,))
+    prod = cursor.fetchone()
+    if not prod:
+        conn.close()
+        return jsonify({'error': 'Product not found.'}), 404
+    if prod.get('seller_id') != seller['id']:
+        conn.close()
+        return jsonify({'error': 'Access denied: you do not own this product.'}), 403
+
+    try:
+        price = float(data.get('price', prod['price']))
+        stock = int(data.get('stock', 0))
+        sku = data.get('sku')
+        options = data.get('options') or {}
+        is_active = 1 if data.get('is_active', 1) in (1, True, '1', 'true') else 0
+        is_default = 1 if data.get('is_default', 0) in (1, True, '1', 'true') else 0
+
+        variant = create_product_variant(
+            cursor,
+            product_id=product_id,
+            price=price,
+            stock=stock,
+            sku=sku,
+            options=options,
+            is_active=is_active,
+            is_default=is_default,
+        )
+        conn.commit()
+        conn.close()
+        return jsonify({'success': True, 'variant': variant}), 201
+    except Exception as exc:
+        conn.rollback()
+        conn.close()
+        return jsonify({'error': str(exc)}), 400
+
+
+@sellers_bp.route('/api/seller/products/<int:product_id>/variants/<int:variant_id>', methods=['PUT'])
+@seller_required
+def update_seller_product_variant(product_id, variant_id):
+    """Update a variant owned strictly by the authenticated seller."""
+    seller = get_current_seller()
+    data = request.get_json(silent=True) or {}
+
+    conn = get_db()
+    cursor = conn.cursor()
+    cursor.execute('SELECT id, seller_id FROM products WHERE id = %s', (product_id,))
+    prod = cursor.fetchone()
+    if not prod:
+        conn.close()
+        return jsonify({'error': 'Product not found.'}), 404
+    if prod.get('seller_id') != seller['id']:
+        conn.close()
+        return jsonify({'error': 'Access denied: you do not own this product.'}), 403
+
+    cursor.execute('SELECT * FROM product_variants WHERE id = %s AND product_id = %s', (variant_id, product_id))
+    existing = cursor.fetchone()
+    if not existing:
+        conn.close()
+        return jsonify({'error': 'Variant not found for this product.'}), 404
+
+    try:
+        price = float(data.get('price', existing['price']))
+        stock = int(data.get('stock', existing['stock']))
+        if price < 0 or stock < 0:
+            conn.close()
+            return jsonify({'error': 'Variant price and stock cannot be negative.'}), 400
+
+        sku = data.get('sku', existing['sku'])
+        if sku is not None:
+            sku = str(sku).strip() or None
+
+        is_active = existing['is_active']
+        if 'is_active' in data:
+            is_active = 1 if data['is_active'] in (1, True, '1', 'true') else 0
+
+        options = data.get('options', existing['options'])
+        options_json = json.dumps(options, sort_keys=True) if isinstance(options, dict) else str(options or '{}')
+
+        cursor.execute('''
+            UPDATE product_variants
+            SET price = %s, stock = %s, sku = %s, options = %s, is_active = %s, updated_at = CURRENT_TIMESTAMP
+            WHERE id = %s AND product_id = %s
+        ''', (price, stock, sku, options_json, is_active, variant_id, product_id))
+
+        sync_product_quantity(cursor, product_id)
+        conn.commit()
+        cursor.execute('SELECT * FROM product_variants WHERE id = %s', (variant_id,))
+        updated = _deserialize_variant(cursor.fetchone())
+        conn.close()
+        return jsonify({'success': True, 'variant': updated})
+    except Exception as exc:
+        conn.rollback()
+        conn.close()
+        return jsonify({'error': str(exc)}), 400

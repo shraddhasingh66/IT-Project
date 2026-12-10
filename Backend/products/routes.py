@@ -9,7 +9,7 @@ import secrets
 import logging
 from flask import Blueprint, request, jsonify, session
 from ..database.connection import get_db
-from ..common.security import admin_required, login_required, is_admin_email
+from ..common.security import admin_required, login_required, is_admin_email, log_admin_action
 from .services import (
     VALID_PRODUCT_STATUSES,
     sync_product_status_and_active,
@@ -507,6 +507,14 @@ def toggle_product_status(product_id):
         (new_active, new_lifecycle_status, product_id),
     )
     conn.commit()
+    log_admin_action(
+        session.get('user_id'),
+        session.get('user_email') or '',
+        'product_status_update',
+        'product',
+        product_id,
+        f"Updated product '{prod['name']}' status to '{new_lifecycle_status}' (is_active={new_active})",
+    )
     cursor.execute('''
         SELECT p.*, sp.store_name AS seller_name, sp.is_platform AS seller_is_platform
         FROM products p
