@@ -19,6 +19,7 @@ from .orders import orders_bp
 from .admin import admin_bp
 from .suppliers import suppliers_bp
 from .sellers import sellers_bp
+from .recommendations import recommendations_bp
 
 # Structured Application Logging
 logging.basicConfig(
@@ -89,6 +90,7 @@ def create_app(config_class=None):
     app.register_blueprint(admin_bp)
     app.register_blueprint(suppliers_bp)
     app.register_blueprint(sellers_bp)
+    app.register_blueprint(recommendations_bp)
 
     # CSRF Protection on State-Changing Endpoints
     @app.before_request

@@ -106,9 +106,10 @@ class TestMarketplacePhase1C(BaseTestCase):
             conn.commit()
             conn.close()
 
-            # Now run migrations (applies 0003 and 0004)
+            # Now run migrations (applies 0003 and 0004 and any later migrations)
             applied = run_migrations(temp_db, auto_backup=False)
-            self.assertEqual(applied, ['0003_product_ownership', '0004_product_variants'])
+            self.assertIn('0003_product_ownership', applied)
+            self.assertIn('0004_product_variants', applied)
 
             # Rerun is idempotent
             self.assertEqual(run_migrations(temp_db, auto_backup=False), [])
