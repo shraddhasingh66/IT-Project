@@ -212,3 +212,12 @@ class TestRecommendationSignalsPhase2A(BaseTestCase):
         self.assertEqual(cur.fetchone()[0], 1)
         conn.commit()
         conn.close()
+
+        # Admin soft-deleting u2 purges u2's remaining view history
+        self._login_admin()
+        del_res = self.client.patch(f"/api/admin/customers/{u2['id']}/status", json={'status': 'deleted', 'reason': 'GDPR test'})
+        self.assertEqual(del_res.status_code, 200)
+        conn, cur = self.get_db_cursor()
+        cur.execute("SELECT COUNT(*) FROM product_views WHERE user_id = %s", (u2['id'],))
+        self.assertEqual(cur.fetchone()[0], 0)
+        conn.close()

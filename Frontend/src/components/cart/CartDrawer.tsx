@@ -1,16 +1,19 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, ShoppingBag, Trash2, Plus, Minus, Tag, ArrowRight, AlertCircle, Sparkles } from 'lucide-react';
 import { useCart } from '../../context/CartContext';
 import { getProductImage } from '../../services/api';
+import { recommendationsApi, filterCartRecommendations } from '../../services/recommendations';
+import { Product, RecommendedProduct } from '../../types';
 import { Button } from '../common/Button';
 import { useToast } from '../common/Toast';
 
 interface CartDrawerProps {
   onProceedCheckout: () => void;
+  onOpenProduct?: (product: Product) => void;
 }
 
-export const CartDrawer: React.FC<CartDrawerProps> = ({ onProceedCheckout }) => {
+export const CartDrawer: React.FC<CartDrawerProps> = ({ onProceedCheckout, onOpenProduct }) => {
   const {
     isCartOpen,
     closeCart,
@@ -25,7 +28,46 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({ onProceedCheckout }) => 
 
   const [couponInput, setCouponInput] = useState('');
   const [couponLoading, setCouponLoading] = useState(false);
+  const [cartRecs, setCartRecs] = useState<RecommendedProduct[]>([]);
   const { showToast } = useToast();
+
+  const cartProductKey = items
+    .map((i) => i.id)
+    .sort((a, b) => a - b)
+    .join(',');
+
+  useEffect(() => {
+    if (!isCartOpen || !cartProductKey) {
+      setCartRecs([]);
+      return;
+    }
+
+    const controller = new AbortController();
+    const productIds = cartProductKey.split(',').map(Number);
+    const cartIds = new Set(productIds);
+    const anchorProductId = productIds[0];
+
+    (async () => {
+      const fbt = await recommendationsApi.getFrequentlyBoughtTogether(
+        anchorProductId,
+        6,
+        controller.signal
+      );
+      if (controller.signal.aborted) return;
+
+      let filtered = filterCartRecommendations(fbt.recommendations, cartIds, 3);
+      if (filtered.length === 0) {
+        const pop = await recommendationsApi.getPopular(6, controller.signal);
+        if (controller.signal.aborted) return;
+        filtered = filterCartRecommendations(pop.recommendations, cartIds, 3);
+      }
+      setCartRecs(filtered);
+    })();
+
+    return () => {
+      controller.abort();
+    };
+  }, [isCartOpen, cartProductKey]);
 
   const quickCoupons = ['WELCOME10', 'SAVE50', 'FREESHIP'];
 
@@ -307,6 +349,44 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({ onProceedCheckout }) => 
                         </div>
                       )}
                     </div>
+
+                    {/* Complementary / Frequently Bought Together Suggestions */}
+                    {cartRecs.length > 0 && (
+                      <div className="pt-4 border-t border-softBorder dark:border-dark-border space-y-2.5">
+                        <span className="text-[11px] font-semibold uppercase tracking-widest text-bronze block">
+                          Frequently Bought Together
+                        </span>
+                        <div className="space-y-2">
+                          {cartRecs.map((rec) => (
+                            <button
+                              key={rec.id}
+                              type="button"
+                              onClick={() => {
+                                if (onOpenProduct) {
+                                  closeCart();
+                                  onOpenProduct(rec);
+                                }
+                              }}
+                              className="w-full text-left flex items-center gap-3 p-2.5 rounded-xl bg-ivory/70 dark:bg-dark-card border border-softBorder dark:border-dark-border hover:border-bronze transition-colors cursor-pointer"
+                            >
+                              <img
+                                src={getProductImage(rec)}
+                                alt={rec.name}
+                                className="w-10 h-10 rounded-lg object-contain bg-white p-1 border border-softBorder shrink-0"
+                              />
+                              <div className="min-w-0 flex-1">
+                                <div className="text-xs font-semibold text-espresso dark:text-porcelain truncate">
+                                  {rec.name}
+                                </div>
+                                <div className="text-[11px] text-bronze font-bold">
+                                  ₹{rec.price.toLocaleString('en-IN')} &middot; View options
+                                </div>
+                              </div>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
                   </>
                 )}
               </div>

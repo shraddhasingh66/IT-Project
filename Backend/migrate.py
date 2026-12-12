@@ -250,8 +250,21 @@ def main(argv=None):
     elif cmd == 'seed-dev':
         seed_development_data()
         print("Development seed data applied.")
+    elif cmd == 'cleanup-views':
+        from .recommendations.signals import cleanup_expired_product_views
+        conn = get_db()
+        cursor = conn.cursor()
+        try:
+            removed = cleanup_expired_product_views(cursor)
+            conn.commit()
+            print(f"Cleaned up {removed} expired product view record(s).")
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
     else:
-        print("Usage: python -m Backend.migrate [status|backup|up|seed-dev] [--confirm-backup] [--no-backup]")
+        print("Usage: python -m Backend.migrate [status|backup|up|seed-dev|cleanup-views] [--confirm-backup] [--no-backup]")
         sys.exit(2)
 
 

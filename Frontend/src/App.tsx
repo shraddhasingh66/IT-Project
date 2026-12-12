@@ -13,8 +13,10 @@ import { AccountModal } from './components/auth/AccountModal';
 import { OrdersModal } from './components/auth/OrdersModal';
 import { CheckoutModal } from './components/checkout/CheckoutModal';
 import { InvoiceModal } from './components/checkout/InvoiceModal';
-import { Product, ProductFilters, CategoryItem } from './types';
+import { Product, ProductFilters, CategoryItem, RecommendedProduct } from './types';
 import { api } from './services/api';
+import { recommendationsApi, deduplicateAcrossShelves } from './services/recommendations';
+import { RecommendationShelf } from './components/products/RecommendationShelf';
 import { useCart } from './context/CartContext';
 import { useAuth } from './context/AuthContext';
 import {
@@ -76,6 +78,14 @@ export const App: React.FC = () => {
   const [sellerModalOpen, setSellerModalOpen] = useState<boolean>(false);
   const [sellerPortalOpen, setSellerPortalOpen] = useState<boolean>(false);
 
+  // Phase 2C Storefront Recommendations State
+  const [recsLoading, setRecsLoading] = useState<boolean>(false);
+  const [personalizedRecs, setPersonalizedRecs] = useState<RecommendedProduct[]>([]);
+  const [isPersonalized, setIsPersonalized] = useState<boolean>(false);
+  const [trendingRecs, setTrendingRecs] = useState<RecommendedProduct[]>([]);
+  const [popularRecs, setPopularRecs] = useState<RecommendedProduct[]>([]);
+  const [recentlyViewedRecs, setRecentlyViewedRecs] = useState<RecommendedProduct[]>([]);
+
   const { applyCoupon, openCart } = useCart();
   const { isAuthenticated, user, openAuthModal, setAccountModalOpen } = useAuth();
 
@@ -120,6 +130,57 @@ export const App: React.FC = () => {
     };
     fetchTree();
   }, []);
+
+  // Load storefront recommendations on homepage
+  useEffect(() => {
+    if (isAdminRoute || selectedCategory !== 'All' || activeSearch) return;
+
+    const controller = new AbortController();
+    setRecsLoading(true);
+
+    Promise.allSettled([
+      recommendationsApi.getPersonalized(8, controller.signal),
+      recommendationsApi.getTrending(8, controller.signal),
+      recommendationsApi.getPopular(8, controller.signal),
+      recommendationsApi.getRecentlyViewed(4, controller.signal),
+    ]).then(([persRes, trendRes, popRes, rvRes]) => {
+      if (controller.signal.aborted) return;
+
+      const shownIds = new Set<number>();
+
+      if (persRes.status === 'fulfilled' && persRes.value.personalized) {
+        setIsPersonalized(true);
+        setPersonalizedRecs(deduplicateAcrossShelves(persRes.value.recommendations, shownIds, 4));
+      } else {
+        setIsPersonalized(false);
+        setPersonalizedRecs([]);
+      }
+
+      if (trendRes.status === 'fulfilled') {
+        setTrendingRecs(deduplicateAcrossShelves(trendRes.value.recommendations, shownIds, 4));
+      } else {
+        setTrendingRecs([]);
+      }
+
+      if (popRes.status === 'fulfilled') {
+        setPopularRecs(deduplicateAcrossShelves(popRes.value.recommendations, shownIds, 4));
+      } else {
+        setPopularRecs([]);
+      }
+
+      if (rvRes.status === 'fulfilled') {
+        setRecentlyViewedRecs(rvRes.value.recommendations.slice(0, 4));
+      } else {
+        setRecentlyViewedRecs([]);
+      }
+
+      setRecsLoading(false);
+    });
+
+    return () => {
+      controller.abort();
+    };
+  }, [isAdminRoute, selectedCategory, activeSearch, user?.id]);
 
   const navigateToAdmin = (tab: AdminTab = 'overview') => {
     setAdminTab(tab);
@@ -388,6 +449,41 @@ export const App: React.FC = () => {
               />
             </section>
 
+            {/* Phase 2C Storefront Recommendation Shelves */}
+            {isPersonalized && (
+              <RecommendationShelf
+                eyebrow="Tailored Selection"
+                title="Recommended for You"
+                products={personalizedRecs}
+                loading={recsLoading}
+                onOpenDetail={setSelectedProduct}
+              />
+            )}
+
+            <RecommendationShelf
+              eyebrow="Current Velocity"
+              title="Trending Now"
+              products={trendingRecs}
+              loading={recsLoading}
+              onOpenDetail={setSelectedProduct}
+            />
+
+            <RecommendationShelf
+              eyebrow="Most Chosen"
+              title="Popular Picks"
+              products={popularRecs}
+              loading={recsLoading}
+              onOpenDetail={setSelectedProduct}
+            />
+
+            <RecommendationShelf
+              eyebrow="Continue Exploring"
+              title="Recently Viewed"
+              products={recentlyViewedRecs}
+              loading={false}
+              onOpenDetail={setSelectedProduct}
+            />
+
             {/* Shopping Trust Guarantees & Pillars */}
             <section aria-labelledby="shopping-guarantees-heading" className="py-6 space-y-6">
               <div className="text-center max-w-xl mx-auto">
@@ -570,9 +666,13 @@ export const App: React.FC = () => {
         product={selectedProduct}
         isOpen={!!selectedProduct}
         onClose={() => setSelectedProduct(null)}
+        onSelectRelated={setSelectedProduct}
       />
 
-      <CartDrawer onProceedCheckout={handleProceedCheckout} />
+      <CartDrawer
+        onProceedCheckout={handleProceedCheckout}
+        onOpenProduct={setSelectedProduct}
+      />
 
       <AuthModal />
 

@@ -14,6 +14,7 @@ import json
 import math
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
+from ..products.services import _deserialize_variant
 
 DEFAULT_LIMIT = 8
 MAX_LIMIT = 20
@@ -60,19 +61,6 @@ ELIGIBLE_PRODUCT_WHERE = """
         WHERE pv.product_id = p.id AND pv.is_active = 1 AND pv.stock > 0
     )
 """
-
-
-def _deserialize_variant(row) -> Dict[str, Any]:
-    v = dict(row)
-    raw_opts = v.get('options')
-    if isinstance(raw_opts, str):
-        try:
-            v['options'] = json.loads(raw_opts)
-        except Exception:
-            v['options'] = {}
-    elif raw_opts is None:
-        v['options'] = {}
-    return v
 
 
 def _hydrate_eligible_products(cursor, rows) -> List[Dict[str, Any]]:
@@ -295,7 +283,11 @@ def get_recently_viewed_recommendations(
 # C. Trending Products
 # ---------------------------------------------------------------------------
 
-def get_trending_recommendations(cursor, limit: int = DEFAULT_LIMIT) -> List[Dict[str, Any]]:
+def get_trending_recommendations(
+    cursor,
+    limit: int = DEFAULT_LIMIT,
+    eligible_candidates: Optional[List[Dict[str, Any]]] = None,
+) -> List[Dict[str, Any]]:
     """Rank eligible products by recent deduplicated unique viewers and recent order velocity."""
     cutoff_str = (datetime.now(timezone.utc) - timedelta(days=TRENDING_WINDOW_DAYS)).strftime('%Y-%m-%d %H:%M:%S')
 
@@ -327,7 +319,7 @@ def get_trending_recommendations(cursor, limit: int = DEFAULT_LIMIT) -> List[Dic
     )
     order_units = {r['product_id']: int(r['recent_units'] or 0) for r in cursor.fetchall()}
 
-    candidates = _fetch_all_eligible_products(cursor)
+    candidates = eligible_candidates if eligible_candidates is not None else _fetch_all_eligible_products(cursor)
     if not candidates:
         return []
 
@@ -369,7 +361,11 @@ def get_trending_recommendations(cursor, limit: int = DEFAULT_LIMIT) -> List[Dic
 # D. Popular Products
 # ---------------------------------------------------------------------------
 
-def get_popular_recommendations(cursor, limit: int = DEFAULT_LIMIT) -> List[Dict[str, Any]]:
+def get_popular_recommendations(
+    cursor,
+    limit: int = DEFAULT_LIMIT,
+    eligible_candidates: Optional[List[Dict[str, Any]]] = None,
+) -> List[Dict[str, Any]]:
     """Rank eligible products using bounded-window valid orders, unique views, and rating quality."""
     cutoff_str = (datetime.now(timezone.utc) - timedelta(days=POPULAR_WINDOW_DAYS)).strftime('%Y-%m-%d %H:%M:%S')
     excl_ph = ', '.join(['%s'] * len(EXCLUDED_ORDER_STATUSES))
@@ -401,7 +397,7 @@ def get_popular_recommendations(cursor, limit: int = DEFAULT_LIMIT) -> List[Dict
     )
     views = {r['product_id']: int(r['unique_viewers'] or 0) for r in cursor.fetchall()}
 
-    candidates = _fetch_all_eligible_products(cursor)
+    candidates = eligible_candidates if eligible_candidates is not None else _fetch_all_eligible_products(cursor)
     if not candidates:
         return []
 
@@ -563,11 +559,12 @@ def get_personalized_recommendations(
     """Return personalized recommendations strictly from authenticated user's own history.
     Anonymous callers or users with no history receive a safe cold-start fallback.
     """
+    candidates = _fetch_all_eligible_products(cursor)
     if user_id is None:
-        fallback = get_trending_recommendations(cursor, limit=limit)
+        fallback = get_trending_recommendations(cursor, limit=limit, eligible_candidates=candidates)
         if len(fallback) < limit:
             seen = {p['id'] for p in fallback}
-            for p in get_popular_recommendations(cursor, limit=limit):
+            for p in get_popular_recommendations(cursor, limit=limit, eligible_candidates=candidates):
                 if p['id'] not in seen:
                     fallback.append(p)
                     seen.add(p['id'])
@@ -603,10 +600,10 @@ def get_personalized_recommendations(
     viewed_rows = cursor.fetchall()
 
     if not purchased_rows and not viewed_rows:
-        fallback = get_trending_recommendations(cursor, limit=limit)
+        fallback = get_trending_recommendations(cursor, limit=limit, eligible_candidates=candidates)
         if len(fallback) < limit:
             seen = {p['id'] for p in fallback}
-            for p in get_popular_recommendations(cursor, limit=limit):
+            for p in get_popular_recommendations(cursor, limit=limit, eligible_candidates=candidates):
                 if p['id'] not in seen:
                     fallback.append(p)
                     seen.add(p['id'])
@@ -638,7 +635,6 @@ def get_personalized_recommendations(
         )
         co_pids = {r['product_id'] for r in cursor.fetchall()}
 
-    candidates = _fetch_all_eligible_products(cursor)
     w = SCORING_WEIGHTS['personalized']
     scored: List[Dict[str, Any]] = []
 
@@ -677,7 +673,7 @@ def get_personalized_recommendations(
     # Top up with popular fallback if personalized matches < limit
     if len(results) < limit:
         seen = {p['id'] for p in results}
-        for p in get_popular_recommendations(cursor, limit=limit):
+        for p in get_popular_recommendations(cursor, limit=limit, eligible_candidates=candidates):
             if p['id'] not in seen:
                 results.append(p)
                 seen.add(p['id'])

@@ -1,7 +1,35 @@
 # EasyCart — Phase 2 Recommendation Engine Architecture Audit
 
-> **Status:** Read-Only Architecture Audit (No application code, migrations, or database records were modified.)
+> **Status:** Phase 2A–2D Implemented & Hardened on Local SQLite (PostgreSQL & Live Browser QA pending)
 > **Target:** Smart Product Recommendation Engine (Phase 2) & Future AI Shopping Advisor Readiness
+
+---
+
+## 0. Implemented Phase 2 Summary (Phases 2A–2D)
+
+- **Database (`0005_recommendation_signals.py`):** `product_views` table with FK cascades (`product_id`, `user_id`), opaque `session_key`, and 4 composite indexes (`idx_product_views_product_time`, `idx_product_views_user_product_time`, `idx_product_views_session_product_time`, `idx_product_views_viewed_at`).
+- **Tracking & Privacy (`Backend/recommendations/signals.py`):**
+  - `POST /api/recommendations/track-view` (`30 req/min` rate limit, `300s` deduplication window, zero PII stored).
+  - Anonymous visitors receive an HttpOnly `SameSite=Lax` cookie `ec_anon_sid` (`Max-Age=30d`).
+  - Retention & Deletion: `30 days` (anonymous) / `90 days` (authenticated), runnable via `python -m Backend.migrate cleanup-views`; admin customer soft-delete (`status = 'deleted'`) purges `product_views` immediately.
+- **Scoring Service & APIs (`Backend/recommendations/services.py`, `routes.py`):**
+  - `GET /api/recommendations/related/<product_id>`
+  - `GET /api/recommendations/recently-viewed`
+  - `GET /api/recommendations/trending`
+  - `GET /api/recommendations/popular`
+  - `GET /api/recommendations/category/<category_id>`
+  - `GET /api/recommendations/frequently-bought-together/<product_id>`
+  - `GET /api/recommendations/personalized`
+  - All endpoints validate `limit` (`1..20`, default `8`), enforce `ELIGIBLE_PRODUCT_WHERE` + active in-stock variant checks, batch-hydrate variants (no N+1), and return `match_reason` metadata.
+- **Frontend (`Frontend/src/services/recommendations.ts`, `RecommendationShelf.tsx`, `App.tsx`, `ProductDetailsModal.tsx`, `CartDrawer.tsx`):**
+  - Parallel fetching with `AbortController`, StrictMode `trackView` guard, cross-shelf deduplication, and cart duplicate filtering.
+- **Local Testing Commands:**
+  - `python -m unittest tests.test_recommendation_signals_2a tests.test_recommendations_2b -v`
+  - `cd Frontend ; node --test src/services/recommendations.test.mjs`
+  - `python run_tests.py`
+  - `cd Frontend ; npm run build`
+  - `python -m Backend.migrate status`
+  - `python -m Backend.migrate cleanup-views`
 
 ---
 

@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { Star, ShieldCheck, Truck, RefreshCw, Plus, Minus, ShoppingBag, Check, Building2, Store } from 'lucide-react';
-import { Product, ProductVariant } from '../../types';
+import { Product, ProductVariant, RecommendedProduct } from '../../types';
 import { api, getProductImage } from '../../services/api';
+import { recommendationsApi } from '../../services/recommendations';
 import { Modal } from '../common/Modal';
 import { Button } from '../common/Button';
 import { useCart } from '../../context/CartContext';
@@ -21,7 +22,9 @@ export const ProductDetailsModal: React.FC<ProductDetailsModalProps> = ({
   onSelectRelated,
 }) => {
   const [quantity, setQuantity] = useState(1);
-  const [relatedProducts, setRelatedProducts] = useState<Product[]>([]);
+  const [relatedProducts, setRelatedProducts] = useState<RecommendedProduct[]>([]);
+  const [fbtProducts, setFbtProducts] = useState<RecommendedProduct[]>([]);
+  const [recsLoading, setRecsLoading] = useState(false);
   const [imgSrc, setImgSrc] = useState<string>('');
   const [allImages, setAllImages] = useState<string[]>([]);
   const [supplierName, setSupplierName] = useState<string | null>(null);
@@ -33,44 +36,67 @@ export const ProductDetailsModal: React.FC<ProductDetailsModalProps> = ({
   const { showToast } = useToast();
 
   useEffect(() => {
-    if (product) {
-      setQuantity(1);
-      const primary = getProductImage(product);
-      setImgSrc(primary);
+    if (!isOpen || !product) return;
 
-      const gallery = Array.isArray(product.gallery_images) ? product.gallery_images : [];
-      const combined = [primary, ...gallery.filter((g) => g && g !== primary)];
-      setAllImages(combined);
-      setSupplierName(product.supplier_name || null);
-      setSellerName(product.seller_name || 'EasyCart Official');
-      const initialVars = product.variants || [];
-      setVariants(initialVars);
-      setSelectedVariant(initialVars.find((v) => v.is_active) || initialVars[0] || null);
+    const controller = new AbortController();
+    const targetId = product.id;
 
-      fetchFullDetails(product.id);
-    }
-  }, [product]);
+    setQuantity(1);
+    const primary = getProductImage(product);
+    setImgSrc(primary);
 
-  const fetchFullDetails = async (id: number) => {
-    try {
-      const data = await api.getProduct(id);
-      if (data.related) {
-        setRelatedProducts(data.related);
+    const gallery = Array.isArray(product.gallery_images) ? product.gallery_images : [];
+    const combined = [primary, ...gallery.filter((g) => g && g !== primary)];
+    setAllImages(combined);
+    setSupplierName(product.supplier_name || null);
+    setSellerName(product.seller_name || 'EasyCart Official');
+    const initialVars = product.variants || [];
+    setVariants(initialVars);
+    setSelectedVariant(initialVars.find((v) => v.is_active) || initialVars[0] || null);
+    setRelatedProducts([]);
+    setFbtProducts([]);
+    setRecsLoading(true);
+
+    // Genuine product-detail view tracking (non-blocking, StrictMode-guarded)
+    recommendationsApi.trackView(targetId);
+
+    Promise.allSettled([
+      api.getProduct(targetId),
+      recommendationsApi.getRelated(targetId, 4, controller.signal),
+      recommendationsApi.getFrequentlyBoughtTogether(targetId, 4, controller.signal),
+    ]).then(([detailRes, relRes, fbtRes]) => {
+      if (controller.signal.aborted) return;
+
+      if (detailRes.status === 'fulfilled') {
+        const data = detailRes.value;
+        if (data.product?.supplier_name) {
+          setSupplierName(data.product.supplier_name);
+        }
+        if (data.product?.seller_name) {
+          setSellerName(data.product.seller_name);
+        }
+        if (Array.isArray(data.product?.variants)) {
+          setVariants(data.product.variants);
+          setSelectedVariant(
+            data.product.variants.find((v) => v.is_active) || data.product.variants[0] || null
+          );
+        }
       }
-      if (data.product?.supplier_name) {
-        setSupplierName(data.product.supplier_name);
+
+      if (relRes.status === 'fulfilled') {
+        setRelatedProducts(relRes.value.recommendations.filter((r) => r.id !== targetId));
       }
-      if (data.product?.seller_name) {
-        setSellerName(data.product.seller_name);
+
+      if (fbtRes.status === 'fulfilled') {
+        setFbtProducts(fbtRes.value.recommendations.filter((r) => r.id !== targetId));
       }
-      if (Array.isArray(data.product?.variants)) {
-        setVariants(data.product.variants);
-        setSelectedVariant(data.product.variants.find((v) => v.is_active) || data.product.variants[0] || null);
-      }
-    } catch (err) {
-      console.error('Failed to load full product details:', err);
-    }
-  };
+      setRecsLoading(false);
+    });
+
+    return () => {
+      controller.abort();
+    };
+  }, [isOpen, product?.id]);
 
   if (!product) return null;
 
@@ -334,11 +360,49 @@ export const ProductDetailsModal: React.FC<ProductDetailsModalProps> = ({
           </div>
         </div>
 
-        {/* Related Curated Products */}
-        {relatedProducts.length > 0 && (
+        {/* Frequently Bought Together */}
+        {!recsLoading && fbtProducts.length > 0 && (
           <div className="pt-6 border-t border-softBorder dark:border-dark-border space-y-4">
             <h4 className="font-serif text-base font-semibold text-espresso dark:text-porcelain">
-              Related Items in {product.category}
+              Frequently Bought Together
+            </h4>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+              {fbtProducts.map((rel) => (
+                <div
+                  key={`fbt-${rel.id}`}
+                  onClick={() => onSelectRelated?.(rel)}
+                  className="p-3 rounded-xl bg-white dark:bg-dark-surface border border-softBorder dark:border-dark-border hover:border-bronze transition-all cursor-pointer group shadow-luxury-sm"
+                >
+                  <div className="aspect-square rounded-lg bg-porcelain/60 dark:bg-dark-elevated p-2 mb-2 flex items-center justify-center overflow-hidden">
+                    <img
+                      src={getProductImage(rel)}
+                      alt={rel.name}
+                      className="w-full h-full object-contain group-hover:scale-105 transition-transform"
+                    />
+                  </div>
+                  <h5 className="font-medium text-xs text-espresso dark:text-porcelain line-clamp-1 group-hover:text-bronze transition-colors">
+                    {rel.name}
+                  </h5>
+                  <div className="font-bold text-xs text-espresso dark:text-porcelain mt-1">
+                    ₹{rel.price.toLocaleString('en-IN')}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Related Products */}
+        {recsLoading ? (
+          <div className="pt-6 border-t border-softBorder dark:border-dark-border grid grid-cols-2 sm:grid-cols-4 gap-4">
+            {[0, 1, 2, 3].map((i) => (
+              <div key={i} className="h-40 rounded-xl bg-porcelain/50 dark:bg-dark-elevated animate-pulse" />
+            ))}
+          </div>
+        ) : relatedProducts.length > 0 ? (
+          <div className="pt-6 border-t border-softBorder dark:border-dark-border space-y-4">
+            <h4 className="font-serif text-base font-semibold text-espresso dark:text-porcelain">
+              Related to This Product
             </h4>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
               {relatedProducts.map((rel) => (
@@ -368,7 +432,7 @@ export const ProductDetailsModal: React.FC<ProductDetailsModalProps> = ({
               ))}
             </div>
           </div>
-        )}
+        ) : null}
       </div>
     </Modal>
   );

@@ -416,3 +416,29 @@ export interface SellerMeResponse {
   otp_configured: boolean;
   otp_is_mock: boolean;
 }
+
+export interface RecommendationMatchReason {
+  code: string;
+  label: string;
+  signals: string[];
+}
+
+export interface RecommendedProduct extends Product {
+  score?: number;
+  match_reason?: RecommendationMatchReason;
+}
+
+export interface RecommendationResponse {
+  success: boolean;
+  strategy: string;
+  count: number;
+  recommendations: RecommendedProduct[];
+  personalized?: boolean;
+  cold_start?: boolean;
+}
+
+export interface TrackViewResponse {
+  success: boolean;
+  recorded: boolean;
+  deduplicated?: boolean;
+}

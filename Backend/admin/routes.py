@@ -270,6 +270,9 @@ def api_admin_update_customer_status(user_id):
     admin_email = session.get('user_email')
 
     cursor.execute('UPDATE users SET status = %s WHERE id = %s', (new_status, user_id))
+    if new_status == 'deleted':
+        from ..recommendations.signals import purge_user_view_history
+        purge_user_view_history(cursor, user_id)
     conn.commit()
     conn.close()
 
